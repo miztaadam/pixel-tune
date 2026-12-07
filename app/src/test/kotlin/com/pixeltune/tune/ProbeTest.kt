@@ -121,4 +121,12 @@ class ProbeTest {
         assertEquals(0L, s.health.storageTotalKb)
         assertEquals(60f, s.settings.maxRefreshRate)
     }
+
+    @Test
+    fun `the parts make up the whole script, each starting with its own marker`() {
+        assertEquals(Probe.PARTS.joinToString("; ") { it.command }, Probe.SCRIPT)
+        Probe.PARTS.forEach { assertTrue(it.label, it.command.startsWith("echo '##")) }
+        assertTrue(Probe.SCRIPT.startsWith("echo '##props'; getprop ro.product.model"))
+        assertTrue(Probe.SCRIPT.endsWith("echo '##end'"))
+    }
 }

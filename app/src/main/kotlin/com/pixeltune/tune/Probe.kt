@@ -11,41 +11,48 @@ object Probe {
      * builtins. Filtering happens in [parse], not with grep or sed on the phone, because Android 5
      * and older ship without them.
      */
-    val SCRIPT = listOf(
-        "echo '##props'",
-        "getprop ro.product.model",
-        "getprop ro.product.manufacturer",
-        "getprop ro.build.version.release",
-        "getprop ro.build.version.sdk",
-        "getprop ro.build.version.security_patch",
-        "getprop ro.serialno",
-        "getprop ro.build.date.utc",
-        "getprop ro.product.brand",
-        "echo '##hassettings'",
-        "[ -x /system/bin/settings ] && echo yes",
-        "echo '##df'",
-        "df -k /data 2>/dev/null || df /data",
-        "echo '##battery'",
-        "dumpsys battery",
-        "echo '##thermal'",
-        "dumpsys thermalservice 2>/dev/null",
-        "echo '##meminfo'",
-        "cat /proc/meminfo",
-        "echo '##uptime'",
-        "cat /proc/uptime",
-        "echo '##anim'",
-        "settings get global window_animation_scale",
-        "settings get global transition_animation_scale",
-        "settings get global animator_duration_scale",
-        "echo '##refresh'",
-        "settings get system peak_refresh_rate",
-        "settings get system min_refresh_rate",
-        "echo '##fps'",
+    val SCRIPT get() = PARTS.joinToString("; ") { it.command }
+
+    /** One piece of [SCRIPT]: run on its own, so a piece the phone won't answer can be skipped. */
+    data class Part(val label: String, val command: String)
+
+    /** [SCRIPT] in pieces, each printing its own `##name` markers. */
+    val PARTS: List<Part> = listOf(
+        part(
+            "Phone details", "props",
+            "getprop ro.product.model",
+            "getprop ro.product.manufacturer",
+            "getprop ro.build.version.release",
+            "getprop ro.build.version.sdk",
+            "getprop ro.build.version.security_patch",
+            "getprop ro.serialno",
+            "getprop ro.build.date.utc",
+            "getprop ro.product.brand"
+        ),
+        part("Settings tool", "hassettings", "[ -x /system/bin/settings ] && echo yes"),
+        part("Storage", "df", "df -k /data 2>/dev/null || df /data"),
+        part("Battery", "battery", "dumpsys battery"),
+        part("Temperature", "thermal", "dumpsys thermalservice 2>/dev/null"),
+        part("Memory", "meminfo", "cat /proc/meminfo"),
+        part("Last restart", "uptime", "cat /proc/uptime"),
+        part(
+            "Animations", "anim",
+            "settings get global window_animation_scale",
+            "settings get global transition_animation_scale",
+            "settings get global animator_duration_scale"
+        ),
+        part("Screen refresh", "refresh", "settings get system peak_refresh_rate", "settings get system min_refresh_rate"),
         // grep keeps this small where it exists; older phones send the whole dump.
-        "if command -v grep >/dev/null; then dumpsys display | grep -iE 'fps|refreshrate|vsync'; else dumpsys display; fi",
-        "echo '##apps'",
-        "pm list packages -3"
-    ).joinToString("; ") + "; " + optimizeScript()
+        part(
+            "Screen modes", "fps",
+            "if command -v grep >/dev/null; then dumpsys display | grep -iE 'fps|refreshrate|vsync'; else dumpsys display; fi"
+        ),
+        part("Apps", "apps", "pm list packages -3"),
+        Part("App optimizing", optimizeScript())
+    )
+
+    private fun part(label: String, section: String, vararg commands: String) =
+        Part(label, (listOf("echo '##$section'") + commands).joinToString("; "))
 
     /** Reads just the optimization status: quick enough to check every few seconds. */
     fun optimizeScript(dir: String = Fixes.WORK_DIR): String = listOf(

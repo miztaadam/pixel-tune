@@ -463,7 +463,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() = run("Checking the phone", "Takes a few seconds") { readSnapshot() }
 
     private suspend fun readSnapshot() {
-        var read = Probe.parse(remoteShell(Probe.SCRIPT, PROBE_TIMEOUT_MS))
+        var read = Probe.parse(if (link == Link.USB) remoteShell(Probe.SCRIPT) else readInParts())
         if (link == Link.SELF) {
             // On this phone, Android can say exactly what the screen supports.
             localMaxRefresh()?.let { hz -> read = read.copy(settings = read.settings.copy(maxRefreshRate = hz)) }
@@ -474,6 +474,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (snapshot.optimize?.state == OptimizeJob.State.RUNNING) watchOptimize()
     }
+
+    /**
+     * Over wireless debugging: checks the phone runs commands at all, then reads the health check a
+     * part at a time, with the part shown on the busy banner. A part the phone doesn't answer is
+     * left out instead of stalling the rest; two in a row means the phone has stopped answering.
+     */
+    private suspend fun readInParts(): String {
+        val label = _state.value.busy
+        label?.let { stage(it, "Testing the connection") }
+        log("Commands run with ${adb.findCommandService()}")
+        val out = StringBuilder()
+        val skipped = mutableListOf<String>()
+        var stalledInARow = 0
+        Probe.PARTS.forEachIndexed { i, part ->
+            label?.let { stage(it, "Reading ${part.label.lowercase()} (${i + 1} of ${Probe.PARTS.size})") }
+            try {
+                out.append(adb.shell(part.command, PART_TIMEOUT_MS, hangUpOnTimeout = false)).append('\n')
+                stalledInARow = 0
+            } catch (e: RemoteAdb.NoAnswer) {
+                log("No answer reading ${part.label}")
+                skipped += part.label
+                if (++stalledInARow == 2) throw StoppedAnswering(skipped)
+            }
+        }
+        if (skipped.isNotEmpty()) {
+            message("This phone didn't answer part of the health check, so it's left out: ${skipped.joinToString().lowercase()}.")
+        }
+        return out.toString()
+    }
+
+    /** The phone ran a test command but stopped answering part-way through the health check. */
+    class StoppedAnswering(val parts: List<String>) :
+        java.io.IOException("stopped answering at ${parts.joinToString().lowercase()}")
 
     /** The fastest refresh rate this phone's own screen offers, from its display modes. */
     private fun localMaxRefresh(): Float? = runCatching {
@@ -905,6 +938,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         /** The health check answers in a few seconds; this allows for a slow phone or network. */
         private const val PROBE_TIMEOUT_MS = 45_000L
+
+        /** One part of the health check, e.g. the battery: normally well under a second. */
+        private const val PART_TIMEOUT_MS = 15_000L
 
         /** The animation speed aTuneup sets: twice as fast, still smooth. */
         const val FAST = 0.5f
