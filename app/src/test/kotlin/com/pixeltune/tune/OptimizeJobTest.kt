@@ -71,7 +71,7 @@ class OptimizeJobTest {
     fun startsDetachedAndTurnsOffWirelessDebuggingWhenAskedAndDone() {
         cmdStub("Success", seconds = 2)
         val started = System.nanoTime()
-        assertTrue(sh(Fixes.startOptimize(work)).contains("launched"))
+        assertTrue(sh(Fixes.startOptimize(work, pauseSeconds = 0)).contains("launched"))
         // Starting returns at once: the work happens after this connection could close.
         assertTrue(System.nanoTime() - started < 1_500_000_000L)
 
@@ -99,7 +99,7 @@ class OptimizeJobTest {
     @Test
     fun fallsBackToCompilingAndRestartsWhenAsked() {
         cmdStub("Unknown command: bg-dexopt-job", seconds = 1)
-        sh(Fixes.startOptimize(work))
+        sh(Fixes.startOptimize(work, pauseSeconds = 0))
         waitFor(OptimizeJob.State.RUNNING)
         sh(Fixes.whenOptimizeDone(Afterwards.RESTART, work))
         waitFor(OptimizeJob.State.FINISHED)
@@ -112,12 +112,23 @@ class OptimizeJobTest {
     @Test
     fun reportsWhenTheJobWasCutOff() {
         cmdStub("Success", seconds = 5)
-        sh(Fixes.startOptimize(work))
+        sh(Fixes.startOptimize(work, pauseSeconds = 0))
         val running = waitFor(OptimizeJob.State.RUNNING)
         assertNotNull(running)
         val pid = File(work, "status").readText().trim().split(" ")[2]
         sh("kill $pid")
         val cut = waitFor(OptimizeJob.State.CUT_OFF)
         assertFalse(cut.alive)
+    }
+
+    @Test
+    fun whatToDoAfterwardsIsSetBeforeItStarts() {
+        cmdStub("Success", seconds = 1)
+        sh(Fixes.startOptimize(work, Afterwards.TURN_OFF, pauseSeconds = 0))
+        // Set from the start, so unplugging at any moment is safe.
+        assertEquals(Afterwards.TURN_OFF, waitFor(OptimizeJob.State.RUNNING).afterwards)
+        waitFor(OptimizeJob.State.FINISHED)
+        Thread.sleep(300)
+        assertTrue(calls.readText().contains("settings put global adb_enabled 0"))
     }
 }

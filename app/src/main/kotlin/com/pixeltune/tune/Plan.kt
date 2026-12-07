@@ -1,0 +1,163 @@
+package com.pixeltune.tune
+
+/**
+ * The list of changes Pixel Tune offers for one phone, and the order they run in. Pure, so what's
+ * offered and what's switched on by default can be unit tested.
+ */
+enum class Change { ANIMATIONS, REFRESH, CACHES, OPTIMIZE, RESTART, TURN_OFF }
+
+/** One switch on the plan screen. */
+data class Option(
+    val change: Change,
+    val title: String,
+    val body: String,
+    /** How long it takes, e.g. "Instant". */
+    val timing: String,
+    /** Switched on to start with. */
+    val recommended: Boolean,
+    /** Already set the way Pixel Tune would set it, so there's nothing to do. */
+    val alreadyDone: Boolean = false,
+    /** Shown but can't be switched, with why (e.g. restarting always turns debugging off). */
+    val lockedOn: String? = null
+)
+
+/** Something that can't be done over the cable, but the owner can do on the phone itself. */
+data class ManualTip(val title: String, val body: String)
+
+/** Steps the run screen works through, in order. */
+enum class StepKind { ANIMATIONS, REFRESH, CACHES, OPTIMIZE, FINISH }
+
+object Plan {
+
+    /** A phone not restarted in this long is better for a restart. */
+    const val LONG_UPTIME_SECONDS = 7 * 86_400L
+
+    fun options(s: Snapshot, usb: Boolean): List<Option> = buildList {
+        val t = s.settings
+        if (Capabilities.animations(s) == Support.Available) {
+            val done = (t.animationScale ?: 1f) == 0.5f
+            add(
+                Option(
+                    Change.ANIMATIONS, "Faster animations",
+                    "Opening apps and switching screens feel quicker. The change people notice most.",
+                    "Instant", recommended = !done, alreadyDone = done
+                )
+            )
+        }
+        if (Capabilities.refreshRate(s) == Support.Available) {
+            val hz = t.maxRefreshRate.toInt()
+            add(
+                Option(
+                    Change.REFRESH, "Always $hz Hz",
+                    "Keeps scrolling smooth instead of dropping to 60 Hz. Uses a little more battery.",
+                    "Instant", recommended = !t.alwaysMaxRefresh, alreadyDone = t.alwaysMaxRefresh
+                )
+            )
+        }
+        val h = s.health
+        add(
+            Option(
+                Change.CACHES, "Clear app caches",
+                "Frees space. Apps rebuild what they need, and nobody gets logged out.",
+                "Under a minute",
+                recommended = h.storageTotalKb == 0L || h.storageFreeFraction < 0.25f
+            )
+        )
+        if (Capabilities.optimize(s) == Support.Available) {
+            val estimate = estimate(s)
+            add(
+                Option(
+                    Change.OPTIMIZE, "Optimize apps",
+                    "Does the tune-up Android saves for overnight charging, so apps open faster. " +
+                        "Runs on the phone by itself: you can unplug once it has started.",
+                    "${estimate.text} on the phone", recommended = true
+                )
+            )
+        }
+        add(
+            Option(
+                Change.RESTART, "Restart at the end",
+                if (h.uptimeSeconds > LONG_UPTIME_SECONDS) "It hasn't restarted in ${days(h.uptimeSeconds)}. " +
+                    "A restart clears out apps stuck in the background."
+                else "Clears out apps stuck in the background.",
+                "About a minute", recommended = h.uptimeSeconds > LONG_UPTIME_SECONDS
+            )
+        )
+        add(
+            Option(
+                Change.TURN_OFF, "Turn off ${if (usb) "USB" else "wireless"} debugging",
+                "Leaves the phone as it was found. The changes stay.",
+                "Instant", recommended = true
+            )
+        )
+    }
+
+    /** Restarting turns debugging off too, so that switch can't be turned off while it's on. */
+    fun lockIfRestarting(options: List<Option>, chosen: Set<Change>): List<Option> =
+        options.map {
+            if (it.change == Change.TURN_OFF && Change.RESTART in chosen) it.copy(lockedOn = "Restarting turns it off too.")
+            else it
+        }
+
+    fun defaults(options: List<Option>): Set<Change> = options.filter { it.recommended }.map { it.change }.toSet()
+
+    /** The steps to run for these choices. Finishing up always comes last, and only once. */
+    fun steps(chosen: Set<Change>): List<StepKind> = buildList {
+        if (Change.ANIMATIONS in chosen) add(StepKind.ANIMATIONS)
+        if (Change.REFRESH in chosen) add(StepKind.REFRESH)
+        if (Change.CACHES in chosen) add(StepKind.CACHES)
+        if (Change.OPTIMIZE in chosen) add(StepKind.OPTIMIZE)
+        if (Change.RESTART in chosen || Change.TURN_OFF in chosen) add(StepKind.FINISH)
+    }
+
+    /** What the phone does by itself once optimizing finishes. */
+    fun afterwards(chosen: Set<Change>): Afterwards = when {
+        Change.RESTART in chosen -> Afterwards.RESTART
+        Change.TURN_OFF in chosen -> Afterwards.TURN_OFF
+        else -> Afterwards.NOTHING
+    }
+
+    fun stepTitle(kind: StepKind, s: Snapshot, chosen: Set<Change>): String = when (kind) {
+        StepKind.ANIMATIONS -> "Faster animations"
+        StepKind.REFRESH -> "Always ${s.settings.maxRefreshRate.toInt()} Hz"
+        StepKind.CACHES -> "Clear app caches"
+        StepKind.OPTIMIZE -> "Optimize apps"
+        StepKind.FINISH -> if (Change.RESTART in chosen) "Restart the phone" else "Turn off debugging"
+    }
+
+    /** Things only the phone's own menus can do, or that it doesn't need. */
+    fun tips(s: Snapshot): List<ManualTip> = buildList {
+        when (val r = Capabilities.refreshRate(s)) {
+            is Support.OnThePhone -> add(
+                ManualTip(
+                    "Smoother screen (${s.settings.maxRefreshRate.toInt()} Hz)",
+                    "This phone keeps its own setting for it: ${r.steps}."
+                )
+            )
+            else -> Unit
+        }
+        when (val a = Capabilities.animations(s)) {
+            is Support.Unavailable -> add(ManualTip("Faster animations", a.why))
+            else -> Unit
+        }
+        when (val o = Capabilities.optimize(s)) {
+            is Support.NotNeeded -> add(ManualTip("Optimize apps: not needed", o.why))
+            is Support.Unavailable -> add(ManualTip("Optimize apps", o.why))
+            else -> Unit
+        }
+    }
+
+    /** How long optimizing should take on this phone. */
+    fun estimate(s: Snapshot, nowSeconds: Long = System.currentTimeMillis() / 1000): Estimates.Minutes {
+        val ageDays = if (s.device.buildDateUtc > 0) (nowSeconds - s.device.buildDateUtc) / 86_400 else Long.MAX_VALUE
+        return Estimates.optimize(s.apps.user, recentUpdate = ageDays < 45)
+    }
+
+    /** "About 1 minute": the part that needs the phones connected. */
+    fun attendedMinutes(chosen: Set<Change>): Int = 1 + (if (Change.CACHES in chosen) 1 else 0)
+
+    private fun days(seconds: Long): String {
+        val d = seconds / 86_400
+        return if (d == 1L) "a day" else "$d days"
+    }
+}

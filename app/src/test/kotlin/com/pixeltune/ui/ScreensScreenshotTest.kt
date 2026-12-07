@@ -6,7 +6,14 @@ import android.graphics.Canvas
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import com.pixeltune.adb.FoundService
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.dp
+import com.pixeltune.tune.Change
+import com.pixeltune.tune.Plan
+import com.pixeltune.tune.StepKind
 import com.pixeltune.tune.Afterwards
 import com.pixeltune.tune.AppCounts
 import com.pixeltune.tune.DeviceInfo
@@ -25,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.Duration
 
-/** Draws the setup and dashboard screens with demo data. Runs only with -Pscreenshots. */
+/** Draws each screen with demo data. Runs only with -Pscreenshots. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class, qualifiers = "w411dp-h3600dp-xxhdpi", sdk = [35])
@@ -51,53 +58,16 @@ class ScreensScreenshotTest(private val screen: String) {
         activity.setContent {
             PixelTuneTheme {
                 AppScaffold {
-                    when (screen) {
-                        "setup" -> SetupContent(
-                            state = UiState(
-                                usb = UsbStatus.READY, usbName = "Pixel 8 Pro",
-                                found = listOf(
-                                    FoundService(FoundService.Kind.PAIRING, "adb-39071FDJH00ABC-a1B2c3", "192.168.1.23", 37155),
-                                    FoundService(FoundService.Kind.CONNECT, "adb-39071FDJH00ABC-a1B2c3", "192.168.1.23", 41231)
-                                )
-                            ),
-                            onPair = { _, _, _, _ -> }, onConnect = {}, onConnectManual = { _, _ -> }
-                        )
-                        "old" -> {
-                            val old = Snapshot(
-                                DeviceInfo("SM-G900F", "samsung", "5.0", 21, "", "6d1a2b3c", 1420070400, "samsung"),
-                                Health(12_897_484, 8_598_323, 54, 28.5f, "Good", null, null, null, 1_857_688, 620_892, 41 * 86_400L),
-                                TuneSettings(1f, 1f, 1f, null, null, 60f),
-                                apps = AppCounts(31, 0)
-                            )
-                            DashboardContent(UiState(phase = Phase.CONNECTED, link = Link.USB, snapshot = old), old, DashboardActions())
-                        }
-                        "optimizing" -> {
-                            val now = System.currentTimeMillis()
-                            val job = OptimizeJob(1_000, null, null, true, 1_000 + 3 * 60 + 12, Afterwards.NOTHING, now)
-                            MessageBanner(Message("Optimizing is running on his Pixel now: usually 4–15 min. You can unplug the cable whenever you like; it carries on by itself. To leave now, tap \"Finish when it's done\" below.")) {}
-                            DashboardContent(
-                                UiState(phase = Phase.CONNECTED, link = Link.USB, snapshot = snapshot, cachesCleared = true),
-                                snapshot.copy(
-                                    settings = snapshot.settings.copy(windowAnimation = 0.5f, transitionAnimation = 0.5f, animatorDuration = 0.5f, minRefreshRate = 120f),
-                                    optimize = job
-                                ),
-                                DashboardActions()
-                            )
-                        }
-                        else -> {
-                            MessageBanner(Message("Animations now run at 0.5× speed.")) {}
-                            DashboardContent(
-                                UiState(phase = Phase.CONNECTED, snapshot = snapshot, canRestoreOriginals = true,
-                                    log = listOf("21:40:02  Connected to 192.168.1.23:41231")),
-                                snapshot.copy(settings = snapshot.settings.copy(windowAnimation = 0.5f, transitionAnimation = 0.5f, animatorDuration = 0.5f)),
-                                DashboardActions()
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // The settled state: Robolectric's software capture doesn't run Compose animations.
+                        CompositionLocalProvider(LocalReducedMotion provides true) {
+                            ProvideEntrance(screen) { Content() }
                         }
                     }
                 }
             }
         }
-        repeat(2) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500)) }
+        repeat(8) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)) }
         val view = activity.window.decorView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
@@ -106,9 +76,79 @@ class ScreensScreenshotTest(private val screen: String) {
         controller.pause().stop().destroy()
     }
 
+    private val tuned = snapshot.copy(
+        settings = snapshot.settings.copy(windowAnimation = 0.5f, transitionAnimation = 0.5f, animatorDuration = 0.5f, minRefreshRate = 120f)
+    )
+
+    private fun steps(vararg s: Pair<StepKind, StepStatus>, details: Map<StepKind, String> = emptyMap()) =
+        s.map { (k, st) -> RunStep(k, Plan.stepTitle(k, snapshot, setOf(Change.RESTART)), st, details[k]) }
+
+    @Composable
+    private fun Content() {
+        when (screen) {
+            "setup" -> SetupContent(
+                state = UiState(usb = UsbStatus.READY, usbName = "Pixel 8 Pro", usbMaker = "Google"),
+                onPair = { _, _, _, _ -> }, onConnect = {}, onConnectManual = { _, _ -> }
+            )
+            "plan" -> PlanContent(UiState(phase = Phase.CONNECTED, link = Link.USB, snapshot = snapshot, canRestoreOriginals = true), snapshot)
+            "old" -> {
+                val old = Snapshot(
+                    DeviceInfo("SM-G900F", "samsung", "6.0.1", 23, "2018-03-01", "6d1a2b3c", 1_520_000_000, "samsung"),
+                    Health(12_897_484, 1_198_323, 54, 28.5f, "Good", null, null, null, 1_857_688, 220_892, 41 * 86_400L),
+                    TuneSettings(1f, 1f, 1f, null, null, 60f),
+                    apps = AppCounts(31, 0)
+                )
+                PlanContent(UiState(phase = Phase.CONNECTED, link = Link.USB, snapshot = old), old)
+            }
+            "running" -> {
+                val now = System.currentTimeMillis()
+                val job = OptimizeJob(1_000, null, null, true, 1_000 + 3 * 60 + 12, Afterwards.RESTART, now)
+                RunContent(
+                    RunState(
+                        steps = steps(
+                            StepKind.ANIMATIONS to StepStatus.DONE, StepKind.REFRESH to StepStatus.DONE,
+                            StepKind.CACHES to StepStatus.DONE, StepKind.OPTIMIZE to StepStatus.RUNNING,
+                            StepKind.FINISH to StepStatus.WAITING,
+                            details = mapOf(
+                                StepKind.ANIMATIONS to "Checked: windows, transitions and animations all run at 0.5×.",
+                                StepKind.REFRESH to "Checked: the screen now stays at 120 Hz.",
+                                StepKind.CACHES to "Checked: freed 2.4 GB."
+                            )
+                        ),
+                        chosen = setOf(Change.ANIMATIONS, Change.REFRESH, Change.CACHES, Change.OPTIMIZE, Change.RESTART),
+                        deviceName = "Pixel 8 Pro", usb = true, estimate = Plan.estimate(tuned), optimize = job, startedAtMs = now - 300_000
+                    )
+                )
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                DoneContent(
+                    RunState(
+                        steps = steps(
+                            StepKind.ANIMATIONS to StepStatus.DONE, StepKind.REFRESH to StepStatus.DONE,
+                            StepKind.CACHES to StepStatus.DONE, StepKind.OPTIMIZE to StepStatus.DONE,
+                            StepKind.FINISH to StepStatus.DONE,
+                            details = mapOf(
+                                StepKind.ANIMATIONS to "Checked: windows, transitions and animations all run at 0.5×.",
+                                StepKind.REFRESH to "Checked: the screen now stays at 120 Hz.",
+                                StepKind.CACHES to "Checked: freed 2.4 GB.",
+                                StepKind.OPTIMIZE to "Checked: finished on the phone in 7 min.",
+                                StepKind.FINISH to "Checked: it's restarting now (about a minute), with debugging off."
+                            )
+                        ),
+                        chosen = setOf(Change.ANIMATIONS, Change.REFRESH, Change.CACHES, Change.OPTIMIZE, Change.RESTART),
+                        deviceName = "Pixel 8 Pro", usb = true, startedAtMs = now - 9 * 60_000, finishedAtMs = now,
+                        finished = true, connected = false
+                    ),
+                    tips = emptyList()
+                )
+            }
+        }
+    }
+
     companion object {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun cases(): List<Array<Any>> = listOf(arrayOf("setup"), arrayOf("dashboard"), arrayOf("optimizing"), arrayOf("old"))
+        fun cases(): List<Array<Any>> = listOf("setup", "plan", "running", "done", "old").map { arrayOf<Any>(it) }
     }
 }

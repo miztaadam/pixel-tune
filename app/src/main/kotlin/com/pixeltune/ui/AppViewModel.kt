@@ -11,14 +11,15 @@ import com.pixeltune.adb.RemoteAdb
 import com.pixeltune.adb.UsbAdb
 import com.pixeltune.tune.Afterwards
 import com.pixeltune.tune.Brand
-import com.pixeltune.tune.Capabilities
-import com.pixeltune.tune.Support
+import com.pixeltune.tune.Change
 import com.pixeltune.tune.Estimates
 import com.pixeltune.tune.Fixes
 import com.pixeltune.tune.OptimizeJob
 import com.pixeltune.tune.Originals
+import com.pixeltune.tune.Plan
 import com.pixeltune.tune.Probe
 import com.pixeltune.tune.Snapshot
+import com.pixeltune.tune.StepKind
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,14 +32,53 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Phase { SETUP, CONNECTING, CONNECTED }
+enum class Phase {
+    SETUP, CONNECTING,
+    /** Connected: showing the health check and the switches. */
+    CONNECTED,
+    /** Working through the chosen changes. */
+    RUNNING,
+    /** The summary. */
+    DONE
+}
 
-/** How tthe phone reaches the one being tuned. */
+enum class StepStatus {
+    WAITING, RUNNING,
+    /** Done, and confirmed on the phone. */
+    DONE,
+    FAILED,
+    /** Left to the phone, which finishes it by itself. */
+    HANDED_OFF,
+    SKIPPED
+}
+
+data class RunStep(val kind: StepKind, val title: String, val status: StepStatus = StepStatus.WAITING, val detail: String? = null)
+
+data class RunState(
+    val steps: List<RunStep>,
+    val chosen: Set<Change>,
+    val deviceName: String,
+    val usb: Boolean,
+    /** How long optimizing should take, when it's one of the steps. */
+    val estimate: Estimates.Minutes? = null,
+    val optimize: OptimizeJob? = null,
+    val startedAtMs: Long = 0L,
+    val finishedAtMs: Long? = null,
+    val finished: Boolean = false,
+    val stopping: Boolean = false,
+    /** Whether the phones are still connected at the end. */
+    val connected: Boolean = true
+) {
+    val doneCount: Int get() = steps.count { it.status == StepStatus.DONE || it.status == StepStatus.HANDED_OFF }
+    val current: RunStep? get() = steps.firstOrNull { it.status == StepStatus.RUNNING }
+}
+
+/** How this phone reaches the one being tuned. */
 enum class Link { USB, WIFI }
 
-/** What's on the end of the USB cable, as far as tthe phone can tell. */
+/** What's on the end of the USB cable, as far as this phone can tell. */
 enum class UsbStatus {
-    /** Nothing plugged in, or tthe phone isn't the USB host. */
+    /** Nothing plugged in, or this phone isn't the USB host. */
     NOTHING,
     /** Something's plugged in, but not a phone with USB debugging on. */
     NO_DEBUGGING,
@@ -65,8 +105,7 @@ data class UiState(
     val busy: String? = null,
     /** How long the running action usually takes, and whether to stay connected. */
     val busyHint: String? = null,
-    /** Whether caches were cleared this visit, for the checklist. */
-    val cachesCleared: Boolean = false,
+    val run: RunState? = null,
     val message: Message? = null,
     val log: List<String> = emptyList(),
     val canRestoreOriginals: Boolean = false
@@ -254,8 +293,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         leave()
         if (running) {
             message(
-                "Disconnected. Optimizing carries on on the phone by itself. ${debuggingName()} stays on " +
-                    "until it's turned off there, or you reconnect and tap Finish."
+                "Disconnected. Optimizing carries on on the phone by itself. ${debuggingName()} stays " +
+                    "on until it's turned off in Developer options there."
             )
         }
     }
@@ -333,157 +372,289 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- Fixes ----
+    // ---- Plan ----
 
-    fun setAnimations(scale: Float) = fix("Changing animations", "Instant") { serial, snapshot ->
-        originals.saveIfMissing(serial, snapshot.settings)
-        checkAllowed(shell(Fixes.setAnimations(scale)), snapshot)
-        // Some brands accept the command but quietly ignore it: read it back to be sure.
-        val now = shell(Fixes.readAnimations()).lines().filter { it.isNotBlank() }.map { Probe.settingFloat(it) ?: 1f }
-        if (now.size == 3 && now.any { it != scale }) throw BlockedByPhone(snapshot.device.brand)
-        message(
-            when (scale) {
-                0f -> "Animations are off."
-                1f -> "Animations are back to normal speed."
-                else -> "Animations now run at ${scale}× speed."
-            }
-        )
-    }
-
-    fun setAlwaysMaxRefresh(on: Boolean) = fix("Changing refresh rate", "Instant") { serial, snapshot ->
-        val settings = snapshot.settings
-        if (on) {
-            originals.saveIfMissing(serial, settings)
-            checkAllowed(shell(Fixes.alwaysMaxRefresh(settings.maxRefreshRate)), snapshot)
-            message("The screen now stays at ${settings.maxRefreshRate.toInt()} Hz.")
-        } else {
-            val saved = originals.get(serial)
-            checkAllowed(
-                shell(
-                    listOf(
-                        Fixes.restore("system", Fixes.PEAK, saved?.peak ?: settings.maxRefreshRate),
-                        Fixes.restore("system", Fixes.MIN, saved?.min)
-                    ).joinToString("; ")
-                ),
-                snapshot
-            )
-            message("The screen changes refresh rate on its own again.")
-        }
-    }
-
-    /**
-     * Starts optimizing on the phone, where it runs by itself. Once the phone reports it has started,
-     * tthe phone is no longer needed for it.
-     */
-    fun compileApps() = fix("Starting app optimization", "Takes a few seconds. Stay connected until it says it has started") { _, snapshot ->
-        val support = Capabilities.optimize(snapshot)
-        if (support !is Support.Available) {
-            message((support as? Support.NotNeeded)?.why ?: (support as? Support.Unavailable)?.why ?: "Not available on tthe phone.")
-            return@fix
-        }
-        val out = shell(Fixes.startOptimize())
-        if (!out.contains("launched")) error("The phone didn't start it: ${out.trim().take(200)}")
-        // Wait for the script to report in, so we only say "you can disconnect" once it's true.
-        val job = withTimeoutOrNull(8_000) {
-            var job: OptimizeJob? = null
-            while (job == null) {
-                delay(700)
-                job = readOptimize()
-            }
-            job
-        } ?: error("It didn't start on the phone. Try again.")
-        val estimate = estimateFor(snapshot)
-        log("Optimizing started on the phone")
-        if (job.state == OptimizeJob.State.RUNNING) {
-            message(
-                "Optimizing is running on the phone now: usually ${estimate.text}. You can " +
-                    (if (link == Link.USB) "unplug the cable" else "disconnect") + " whenever you like; it carries " +
-                    "on by itself. To leave now, tap \"Finish when it's done\" below."
-            )
-            watchOptimize()
-        } else {
-            announceOptimizeEnd(job)
-        }
-    }
-
-    fun clearCaches() = fix("Clearing app caches", "Usually under a minute. Stay connected") { _, before ->
-        val out = shell(Fixes.CLEAR_CACHES)
-        if (listOf("Unknown command", "usage:", "Error", "Exception").any { out.contains(it, true) }) {
-            checkAllowed(out, before)
-            message("Tthe phone can't clear every app's cache at once. Its own cleaner app, or Settings → Storage, can.", isError = true)
-            return@fix
-        }
-        readSnapshot()
-        val after = _state.value.snapshot ?: return@fix
-        val freedKb = after.health.storageFreeKb - before.health.storageFreeKb
-        _state.update { it.copy(cachesCleared = true) }
-        message(
-            if (freedKb > 0) "Cleared ${Format.size(freedKb)} of app caches."
-            else "App caches were already small. Nothing much to clear."
-        )
-    }
-
-    fun restoreOriginals() = fix("Putting settings back", "Instant") { serial, _ ->
-        val saved = originals.get(serial) ?: return@fix
-        checkAllowed(shell(originals.restoreScript(saved)), _state.value.snapshot ?: return@fix)
+    fun restoreOriginals() = run("Putting settings back", "Instant") {
+        val snapshot = _state.value.snapshot ?: return@run
+        val serial = snapshot.device.serial
+        val saved = originals.get(serial) ?: return@run
+        checkAllowed(shell(originals.restoreScript(saved)), snapshot)
         originals.clear(serial)
+        readSnapshot()
         message("Animations and refresh rate are back to how they were.")
     }
 
-    fun restart() = run("Restarting the phone", "Takes about a minute on the phone") {
-        lastWords(Fixes.RESTART)
-        log("Restart sent")
-        leave()
-        message(
-            "The phone is restarting: about a minute. You're done; the changes stay, and debugging is off" +
-                (if (link == Link.USB) ", so you can unplug." else ".")
+    // ---- Running the plan ----
+
+    private var runJob: Job? = null
+    @Volatile private var stopRequested = false
+
+    /** What a step ended as, with the line shown under it. */
+    private data class Outcome(val status: StepStatus, val detail: String)
+
+    /** The phones stopped talking partway through a step. */
+    private class Disconnected : Exception("Disconnected")
+
+    /**
+     * Runs each chosen change in turn. Every change is read back from the phone before the next
+     * one starts, so a tick means it really took effect.
+     */
+    fun start(chosen: Set<Change>) {
+        val snapshot = _state.value.snapshot ?: return
+        if (runJob?.isActive == true || _state.value.busy != null) return
+        val kinds = Plan.steps(chosen)
+        if (kinds.isEmpty()) return
+        stopRequested = false
+        watcher?.cancel()
+        _state.update {
+            it.copy(
+                phase = Phase.RUNNING,
+                message = null,
+                run = RunState(
+                    steps = kinds.map { k -> RunStep(k, Plan.stepTitle(k, snapshot, chosen)) },
+                    chosen = chosen,
+                    deviceName = snapshot.device.displayName,
+                    usb = link == Link.USB,
+                    estimate = if (StepKind.OPTIMIZE in kinds) Plan.estimate(snapshot) else null,
+                    startedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+        log("Started: ${kinds.joinToString { it.name.lowercase() }}")
+        runJob = viewModelScope.launch {
+            var connected = true
+            for (kind in kinds) {
+                val current = _state.value.run?.steps?.first { it.kind == kind } ?: break
+                if (current.status != StepStatus.WAITING) continue
+                if (stopRequested) {
+                    skipRest("Not done: you stopped before it")
+                    break
+                }
+                setStep(kind, StepStatus.RUNNING, null)
+                val outcome = try {
+                    runStep(kind, snapshot, chosen)
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    Log.w(TAG, "$kind failed", t)
+                    log("$kind failed: ${t.message}")
+                    if (t is Disconnected || !linkConnected) {
+                        connected = false
+                        Outcome(StepStatus.FAILED, "The phones were disconnected before it finished.")
+                    } else Outcome(StepStatus.FAILED, explainStep(kind, t))
+                }
+                setStep(kind, outcome.status, outcome.detail)
+                if (outcome.status == StepStatus.HANDED_OFF) {
+                    // Optimizing carries on on the phone, and does the finish itself.
+                    handOffRest()
+                    connected = false
+                    break
+                }
+                if (kind == StepKind.FINISH) connected = false
+                if (!connected) {
+                    skipRest("Not done: the phones were disconnected")
+                    break
+                }
+            }
+            endRun(connected && linkConnected)
+        }
+    }
+
+    /** Stops after the current step. While optimizing, leaves the phone to finish by itself. */
+    fun stop() {
+        stopRequested = true
+        _state.update { it.copy(run = it.run?.copy(stopping = true)) }
+    }
+
+    private suspend fun runStep(kind: StepKind, snapshot: Snapshot, chosen: Set<Change>): Outcome = when (kind) {
+        StepKind.ANIMATIONS -> {
+            originals.saveIfMissing(snapshot.device.serial, snapshot.settings)
+            checkAllowed(shell(Fixes.setAnimations(FAST)), snapshot)
+            val now = shell(Fixes.readAnimations()).lines().filter { it.isNotBlank() }.map { Probe.settingFloat(it) ?: 1f }
+            // Some brands accept the command but quietly ignore it: only a read-back counts.
+            if (now.size != 3 || now.any { it != FAST }) throw BlockedByPhone(snapshot.device.brand)
+            Outcome(StepStatus.DONE, "Checked: windows, transitions and animations all run at 0.5×.")
+        }
+        StepKind.REFRESH -> {
+            val hz = snapshot.settings.maxRefreshRate
+            originals.saveIfMissing(snapshot.device.serial, snapshot.settings)
+            checkAllowed(shell(Fixes.alwaysMaxRefresh(hz)), snapshot)
+            val now = shell(Fixes.readRefresh()).lines().filter { it.isNotBlank() }.map { Probe.settingFloat(it) ?: 0f }
+            if (now.size != 2 || now.any { it < hz - 0.5f }) {
+                Outcome(StepStatus.FAILED, "The phone didn't keep the setting. Its own Display settings may have a refresh rate option instead.")
+            } else Outcome(StepStatus.DONE, "Checked: the screen now stays at ${hz.toInt()} Hz.")
+        }
+        StepKind.CACHES -> {
+            val before = freeSpaceKb()
+            val out = shell(Fixes.CLEAR_CACHES)
+            if (listOf("Unknown command", "usage:", "Error", "Exception").any { out.contains(it, true) }) {
+                checkAllowed(out, snapshot)
+                Outcome(StepStatus.FAILED, "This phone can't clear every app's cache at once. Its cleaner app, or Settings → Storage, can.")
+            } else {
+                val freed = freeSpaceKb() - before
+                Outcome(
+                    StepStatus.DONE,
+                    if (freed > 10 * 1024) "Checked: freed ${Format.size(freed)}." else "Checked: caches were already small, so there was little to free."
+                )
+            }
+        }
+        StepKind.OPTIMIZE -> optimize(snapshot, chosen)
+        StepKind.FINISH -> finishUp(Change.RESTART in chosen, phoneIsDoingIt = false)
+    }
+
+    private suspend fun optimize(snapshot: Snapshot, chosen: Set<Change>): Outcome {
+        val afterwards = Plan.afterwards(chosen)
+        var job = if (snapshot.optimize?.state == OptimizeJob.State.RUNNING) {
+            // Already running from an earlier visit: just tell it what to do when it's done.
+            if (shell(Fixes.whenOptimizeDone(afterwards)).contains("already")) readOptimize() else snapshot.optimize
+        } else {
+            val out = shell(Fixes.startOptimize(afterwards = afterwards))
+            if (!out.contains("launched")) error("The phone didn't start it: ${out.trim().take(200)}")
+            withTimeoutOrNull(10_000) {
+                var started: OptimizeJob? = null
+                while (started == null) {
+                    delay(700)
+                    started = readOptimize()
+                }
+                started
+            } ?: error("It didn't start on the phone.")
+        }
+        log("Optimizing running on the phone")
+        while (true) {
+            val j = job ?: error("Lost track of it on the phone.")
+            _state.update { it.copy(run = it.run?.copy(optimize = j)) }
+            when (j.state) {
+                OptimizeJob.State.FINISHED -> {
+                    val took = Estimates.elapsed(j.elapsedSeconds(System.currentTimeMillis()))
+                    log("Optimizing finished in $took")
+                    if (afterwards != Afterwards.NOTHING) {
+                        // The phone finishes up by itself a few seconds after this: watch for it.
+                        val finish = _state.value.run?.steps?.firstOrNull { it.kind == StepKind.FINISH }
+                        if (finish != null) {
+                            setStep(StepKind.OPTIMIZE, StepStatus.DONE, "Checked: finished on the phone in $took.")
+                            setStep(StepKind.FINISH, StepStatus.RUNNING, null)
+                            val result = finishUp(afterwards == Afterwards.RESTART, phoneIsDoingIt = true)
+                            setStep(StepKind.FINISH, result.status, result.detail)
+                        }
+                    }
+                    return Outcome(StepStatus.DONE, "Checked: finished on the phone in $took.")
+                }
+                OptimizeJob.State.CUT_OFF -> return Outcome(
+                    StepStatus.FAILED,
+                    "It stopped before finishing, probably because the phone restarted. Running it again skips the apps already done."
+                )
+                OptimizeJob.State.RUNNING -> Unit
+            }
+            if (stopRequested) return handedOff(j)
+            // Check every few seconds, but notice a stop request straight away.
+            repeat(10) { if (!stopRequested) delay(500) }
+            if (stopRequested) return handedOff(j)
+            job = try {
+                readOptimize()
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                if (!linkConnected) return handedOff(j, unplugged = true)
+                j
+            }
+        }
+    }
+
+    private fun handedOff(job: OptimizeJob, unplugged: Boolean = false): Outcome {
+        log(if (unplugged) "Disconnected while optimizing: it carries on on the phone" else "Left optimizing to the phone")
+        val left = _state.value.run?.estimate?.let { Estimates.remaining(it, job.elapsedSeconds(System.currentTimeMillis())) }
+        return Outcome(
+            StepStatus.HANDED_OFF,
+            "Carrying on by itself on the phone." + (left?.let { " $it." } ?: "")
         )
     }
 
-    fun finish() = run("Finishing", "Instant") {
-        lastWords(Fixes.TURN_OFF_DEBUGGING)
-        log("Debugging turned off")
-        leave()
-        message(
-            "Done. Debugging is off on the phone, and the changes stay." +
-                if (link == Link.USB) " You can unplug." else ""
+    /**
+     * Restarts or turns debugging off, then confirms it by the connection closing. With
+     * [phoneIsDoingIt], the phone does it itself after optimizing, and this only watches.
+     */
+    private suspend fun finishUp(restart: Boolean, phoneIsDoingIt: Boolean): Outcome {
+        if (!phoneIsDoingIt) {
+            log(if (restart) "Restarting" else "Turning off debugging")
+            lastWords(Fixes.finish(restart))
+        }
+        // The phone stops answering once debugging is off: that's the confirmation.
+        val closed = withTimeoutOrNull(if (phoneIsDoingIt) 30_000 else 10_000) {
+            while (stillAnswers()) delay(1_000)
+            true
+        } ?: false
+        if (!closed && phoneIsDoingIt) {
+            // It didn't do it by itself in time: do it now.
+            lastWords(Fixes.finish(restart))
+            if (stillAnswers()) return notClosed()
+        } else if (!closed) return notClosed()
+        runCatching { hangUpLink() }
+        return Outcome(
+            StepStatus.DONE,
+            if (restart) "Checked: it's restarting now (about a minute), with debugging off."
+            else "Checked: debugging is off, and the phone has let go of the connection."
         )
+    }
+
+    private fun notClosed() = Outcome(
+        StepStatus.FAILED,
+        "The phone still allows debugging. Turn it off on the phone in Developer options."
+    )
+
+    private suspend fun stillAnswers(): Boolean =
+        linkConnected && withTimeoutOrNull(3_000) { runCatching { remoteShell("echo ok").contains("ok") }.getOrDefault(false) } == true
+
+    private suspend fun freeSpaceKb(): Long =
+        Probe.parseDf(shell("df -k /data 2>/dev/null || df /data").lines()).second
+
+    private fun explainStep(kind: StepKind, t: Throwable): String = when {
+        t is BlockedByPhone -> t.brand.blockedFix
+        kind == StepKind.OPTIMIZE -> "It didn't start on the phone (${t.message ?: "no answer"})."
+        else -> t.message ?: "It didn't work."
+    }
+
+    private fun setStep(kind: StepKind, status: StepStatus, detail: String?) = _state.update { s ->
+        s.copy(run = s.run?.copy(steps = s.run.steps.map { if (it.kind == kind) it.copy(status = status, detail = detail) else it }))
+    }
+
+    private fun skipRest(why: String) = _state.update { s ->
+        s.copy(run = s.run?.copy(steps = s.run.steps.map { if (it.status == StepStatus.WAITING) it.copy(status = StepStatus.SKIPPED, detail = why) else it }))
+    }
+
+    /** After a hand-off, the phone does the finish itself once optimizing is done. */
+    private fun handOffRest() = _state.update { s ->
+        val restart = s.run?.chosen?.contains(Change.RESTART) == true
+        s.copy(run = s.run?.copy(steps = s.run.steps.map {
+            when {
+                it.status != StepStatus.WAITING -> it
+                it.kind == StepKind.FINISH -> it.copy(
+                    status = StepStatus.HANDED_OFF,
+                    detail = if (restart) "The phone restarts by itself once optimizing is done." else "The phone turns it off by itself once optimizing is done."
+                )
+                else -> it.copy(status = StepStatus.SKIPPED, detail = "Not done")
+            }
+        }))
+    }
+
+    private suspend fun endRun(stillConnected: Boolean) {
+        if (!stillConnected) {
+            _state.value.snapshot?.device?.serial?.let { skipAutoConnect += it }
+            runCatching { hangUpLink() }
+        }
+        log("Finished")
+        _state.update {
+            it.copy(
+                phase = Phase.DONE,
+                run = it.run?.copy(finished = true, connected = stillConnected, stopping = false, finishedAtMs = System.currentTimeMillis())
+            )
+        }
+    }
+
+    /** From the summary: back to the start, ready for another phone. */
+    fun tuneAnother() = viewModelScope.launch {
+        if (_state.value.run?.connected == true) leave()
+        _state.update { it.copy(phase = Phase.SETUP, run = null, snapshot = null, message = null) }
     }
 
     private fun debuggingName() = if (link == Link.USB) "USB debugging" else "Wireless debugging"
-
-    /**
-     * Hands the end over to the other phone: when optimizing finishes there, it turns off wireless
-     * debugging (and restarts, if asked) by itself. Tthe phone disconnects straight away.
-     */
-    fun finishWhenDone(restart: Boolean) = run("Handing over to the phone", "Takes a few seconds") {
-        val afterwards = if (restart) Afterwards.RESTART else Afterwards.TURN_OFF
-        val snapshot = _state.value.snapshot
-        val out = shell(Fixes.whenOptimizeDone(afterwards))
-        if (out.contains("already")) {
-            // It finished while we were asking: do it now instead.
-            lastWords(if (restart) Fixes.RESTART else Fixes.TURN_OFF_DEBUGGING)
-            leave()
-            message(
-                if (restart) "Optimizing had just finished, so the phone is restarting now. You're done."
-                else "Optimizing had just finished. Debugging is off on the phone. You're done."
-            )
-            return@run
-        }
-        log("The phone will ${if (restart) "restart" else "turn off debugging"} when optimizing finishes")
-        val left = snapshot?.let { s ->
-            s.optimize?.let { Estimates.remaining(estimateFor(s), it.elapsedSeconds(System.currentTimeMillis())) }
-        }
-        val usb = link == Link.USB
-        leave()
-        message(
-            "All set" + (if (usb) ": unplug the cable and put your phone away." else ", you can put your phone away.") +
-                " The phone finishes optimizing on its own" +
-                (left?.let { " (${it.replaceFirstChar(Char::lowercase)})" } ?: "") + ", then " +
-                (if (restart) "restarts and turns off debugging." else "turns off debugging.") +
-                " It can be used as normal meanwhile."
-        )
-    }
 
     /** Hangs up and goes back to the start without reconnecting by itself. */
     private suspend fun leave() {
@@ -491,23 +662,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         watcher?.cancel()
         hangUpLink()
         _state.update {
-            it.copy(phase = Phase.SETUP, snapshot = null, cachesCleared = false, usb = if (it.usb == UsbStatus.WAITING_FOR_ALLOW) UsbStatus.READY else it.usb)
+            it.copy(phase = Phase.SETUP, snapshot = null, run = null, usb = if (it.usb == UsbStatus.WAITING_FOR_ALLOW) UsbStatus.READY else it.usb)
         }
     }
-
-    private fun estimateFor(snapshot: Snapshot): Estimates.Minutes = Companion.estimateFor(snapshot)
 
     // ---- Helpers ----
 
     private suspend fun shell(command: String): String {
         log("$ $command")
         return remoteShell(command)
-    }
-
-    private fun fix(label: String, hint: String?, block: suspend (serial: String, snapshot: Snapshot) -> Unit) = run(label, hint) {
-        val snapshot = _state.value.snapshot ?: run { readSnapshot(); _state.value.snapshot } ?: return@run
-        block(snapshot.device.serial, snapshot)
-        readSnapshot()
     }
 
     private fun run(label: String, hint: String? = null, block: suspend () -> Unit) {
@@ -549,11 +712,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val TAG = "PixelTune"
 
-        /** How long optimizing should take on tthe phone. */
-        fun estimateFor(snapshot: Snapshot): Estimates.Minutes {
-            val ageDays = if (snapshot.device.buildDateUtc > 0)
-                (System.currentTimeMillis() / 1000 - snapshot.device.buildDateUtc) / 86_400 else Long.MAX_VALUE
-            return Estimates.optimize(snapshot.apps.user, recentUpdate = ageDays < 45)
-        }
+        /** The animation speed Pixel Tune sets: twice as fast, still smooth. */
+        const val FAST = 0.5f
     }
 }

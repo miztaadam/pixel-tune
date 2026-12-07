@@ -16,6 +16,8 @@ object Fixes {
 
     fun readAnimations(): String = listOf(WINDOW, TRANSITION, ANIMATOR).joinToString("; ") { "settings get global $it" }
 
+    fun readRefresh(): String = "settings get system $PEAK; settings get system $MIN"
+
     fun alwaysMaxRefresh(hz: Float): String =
         "settings put system $PEAK ${num(hz)}; settings put system $MIN ${num(hz)}"
 
@@ -32,6 +34,9 @@ object Fixes {
     /** Fallback where the background job can't be started from the shell. */
     const val COMPILE_APPS_FALLBACK = "cmd package compile -m speed-profile -a"
 
+    /** How long the phone waits after optimizing before restarting, so a connected phone sees it finish. */
+    const val FINISH_PAUSE_SECONDS = 8
+
     /** Where Pixel Tune keeps its files on the other phone. The shell user can write here. */
     const val WORK_DIR = "/data/local/tmp/pixeltune"
 
@@ -41,7 +46,7 @@ object Fixes {
      * `started <time> <pid>`, then `finished <time> <exit code>`. Afterwards it does what the
      * `after` file asks: turn off wireless debugging, restart, or nothing.
      */
-    fun optimizeScript(dir: String = WORK_DIR): String = """
+    fun optimizeScript(dir: String = WORK_DIR, pauseSeconds: Int = FINISH_PAUSE_SECONDS): String = """
         |#!/system/bin/sh
         |# Pixel Tune: optimizes apps on this phone. Runs on its own once started.
         |trap '' HUP
@@ -56,6 +61,8 @@ object Fixes {
         |esac
         |echo "${'$'}out" | tail -n 20 > ${'$'}D/optimize.log
         |echo "finished $(date +%s) ${'$'}code" >> ${'$'}D/status
+        |# A short pause first, so a phone still connected sees it finish before the connection drops.
+        |[ -f ${'$'}D/after ] && sleep $pauseSeconds
         |case "$(cat ${'$'}D/after 2>/dev/null)" in
         |  restart) rm -f ${'$'}D/after; $RESTART ;;
         |  off) rm -f ${'$'}D/after; $TURN_OFF_DEBUGGING ;;
@@ -63,14 +70,24 @@ object Fixes {
         |""".trimMargin()
 
     /**
-     * Writes the script to the other phone and starts it detached from this connection. Prints
-     * `launched` once it is on its way.
+     * Writes the script to the other phone and starts it detached from this connection, with what
+     * to do when it finishes already set, so unplugging at any point is safe. Prints `launched`
+     * once it is on its way.
      */
-    fun startOptimize(dir: String = WORK_DIR): String {
+    fun startOptimize(
+        dir: String = WORK_DIR,
+        afterwards: Afterwards = Afterwards.NOTHING,
+        pauseSeconds: Int = FINISH_PAUSE_SECONDS
+    ): String {
         val run = "sh $dir/optimize.sh </dev/null >/dev/null 2>&1 &"
+        val after = when (afterwards) {
+            Afterwards.RESTART -> "echo restart > $dir/after; "
+            Afterwards.TURN_OFF -> "echo off > $dir/after; "
+            Afterwards.NOTHING -> ""
+        }
         // A quoted heredoc writes the script as-is, with no tools beyond the shell itself.
-        return "mkdir -p $dir; rm -f $dir/status $dir/after $dir/optimize.log; " +
-            "cat > $dir/optimize.sh <<'PIXELTUNE_EOF'\n" + optimizeScript(dir).trimEnd() + "\nPIXELTUNE_EOF\n" +
+        return "mkdir -p $dir; rm -f $dir/status $dir/after $dir/optimize.log; " + after +
+            "cat > $dir/optimize.sh <<'PIXELTUNE_EOF'\n" + optimizeScript(dir, pauseSeconds).trimEnd() + "\nPIXELTUNE_EOF\n" +
             "if command -v setsid >/dev/null 2>&1; then setsid $run " +
             "elif command -v nohup >/dev/null 2>&1; then nohup $run " +
             "else $run fi; echo launched"
@@ -100,6 +117,9 @@ object Fixes {
      * background, so turning debugging off (which ends this connection) can't stop it.
      */
     const val RESTART = "(svc power reboot || reboot) & sleep 1; $TURN_OFF_DEBUGGING"
+
+    /** Finishing up after the run: restart (which turns debugging off too), or just turn it off. */
+    fun finish(restart: Boolean): String = if (restart) RESTART else TURN_OFF_DEBUGGING
 
     private fun num(value: Float): String =
         if (value == value.toLong().toFloat()) String.format(Locale.ROOT, "%.1f", value)

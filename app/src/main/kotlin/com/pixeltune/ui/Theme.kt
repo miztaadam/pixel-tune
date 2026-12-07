@@ -105,7 +105,6 @@ fun PixelTuneTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = MidnightScheme,
         shapes = MidnightShapes,
-        typography = MidnightTypography,
-        content = content
-    )
+        typography = MidnightTypography
+    ) { ProvideMotion(content) }
 }

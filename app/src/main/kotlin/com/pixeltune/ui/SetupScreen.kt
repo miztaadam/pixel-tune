@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +36,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -75,11 +75,8 @@ fun SetupContent(
     UsbCard(state, idle, onConnectUsb)
 
     var wifiOpen by rememberSaveable { mutableStateOf(false) }
-    MidnightCard {
-        Row(
-            Modifier.fillMaxWidth().clickable { wifiOpen = !wifiOpen; if (wifiOpen) onWifiOpened() },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    MidnightCard(onClick = { wifiOpen = !wifiOpen; if (wifiOpen) onWifiOpened() }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Use Wi-Fi instead", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -88,11 +85,13 @@ fun SetupContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Icon(if (wifiOpen) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+            Chevron(wifiOpen)
         }
     }
-    if (wifiOpen) {
-        WifiSetup(state, idle, needsNetworkPermission, onAllowNetwork, onConnect, onPair, onConnectManual) { pairTarget = it }
+    Reveal(wifiOpen) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            WifiSetup(state, idle, needsNetworkPermission, onAllowNetwork, onConnect, onPair, onConnectManual) { pairTarget = it }
+        }
     }
 
     pairTarget?.let { phone ->
@@ -104,15 +103,6 @@ fun SetupContent(
                 onPair(phone.host, phone.pairing!!.port, code, phone.serial)
             }
         )
-    }
-}
-
-@Composable
-fun Header(title: String, subtitle: String) {
-    Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
-        Spacer(Modifier.height(2.dp))
-        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -131,11 +121,10 @@ private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
         // Live status of the cable.
         Row(verticalAlignment = Alignment.CenterVertically) {
             when (state.usb) {
-                UsbStatus.NOTHING -> CircularProgressIndicator(
-                    Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                UsbStatus.NO_DEBUGGING, UsbStatus.WAITING_FOR_ALLOW -> Dot(Level.WARN, 10)
-                UsbStatus.READY -> Dot(Level.GOOD, 10)
+                UsbStatus.NOTHING -> Dot(Level.NEUTRAL, 10, pulse = true)
+                UsbStatus.NO_DEBUGGING -> Dot(Level.WARN, 10)
+                UsbStatus.WAITING_FOR_ALLOW -> Dot(Level.WARN, 10, pulse = true)
+                UsbStatus.READY -> Dot(Level.GOOD, 10, pulse = !idle)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -160,9 +149,11 @@ private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
                 )
             }
         }
-        if (state.usb == UsbStatus.READY) {
-            Spacer(Modifier.height(14.dp))
-            PrimaryButton("Connect", onConnectUsb, enabled = idle)
+        Reveal(state.usb == UsbStatus.READY) {
+            Column {
+                Spacer(Modifier.height(16.dp))
+                PrimaryButton("Connect", onConnectUsb, enabled = idle, big = true)
+            }
         }
 
         HairDivider(Modifier.padding(vertical = 18.dp))
@@ -203,9 +194,9 @@ private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Nothing showing up?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            Icon(if (help) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+            Chevron(help)
         }
-        if (help) {
+        Reveal(help) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
                 Tip(
                     "Your phone has to be in charge of the cable. Pull down from the top of your phone, tap the " +
@@ -282,7 +273,7 @@ private fun WifiSetup(
     if (phones.isEmpty()) {
         MidnightCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spinner(MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text("Looking for the phone…", style = MaterialTheme.typography.bodyLarge)
@@ -338,15 +329,18 @@ private fun WifiSetup(
 
 }
 
+/** An expand arrow that turns smoothly as its section opens. */
+@Composable
+private fun Chevron(open: Boolean) {
+    val reduced = LocalReducedMotion.current
+    val turn by animateFloatAsState(if (open) 180f else 0f, Motion.standard(reduced), label = "chevron")
+    Icon(Icons.Outlined.ExpandMore, if (open) "Close" else "Open", Modifier.rotate(turn))
+}
+
 @Composable
 private fun Step(number: Int, text: String, last: Boolean = false) {
     Row(Modifier.padding(bottom = if (last) 0.dp else 12.dp)) {
-        Box(
-            Modifier.size(24.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("$number", style = MaterialTheme.typography.labelMedium, fontSize = 12.sp)
-        }
+        StepNumber(number)
         Spacer(Modifier.width(12.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
     }
@@ -409,7 +403,7 @@ private fun ManualEntry(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+            Chevron(open)
         }
         if (open) {
             Spacer(Modifier.height(14.dp))

@@ -10,6 +10,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixeltune.tune.Plan
 
 class MainActivity : ComponentActivity() {
 
@@ -88,6 +95,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Which screen is showing; each one slides in with its own entrance. */
+private enum class Screen { SETUP, PLAN, RUN, DONE }
+
 @Composable
 private fun Screen(
     state: UiState,
@@ -95,37 +105,57 @@ private fun Screen(
     onAllowNetwork: () -> Unit,
     vm: AppViewModel
 ) {
+    val snapshot = state.snapshot
+    val run = state.run
+    val screen = when {
+        state.phase == Phase.DONE && run != null -> Screen.DONE
+        state.phase == Phase.RUNNING && run != null -> Screen.RUN
+        state.phase == Phase.CONNECTED && snapshot != null -> Screen.PLAN
+        else -> Screen.SETUP
+    }
+    val reduced = LocalReducedMotion.current
     AppScaffold {
-        state.busy?.let { BusyBanner(it, state.busyHint) }
-        state.message?.let { MessageBanner(it, vm::dismissMessage) }
-        val snapshot = state.snapshot
-        if (state.phase == Phase.CONNECTED && snapshot != null) {
-            DashboardContent(
-                state, snapshot,
-                DashboardActions(
-                    refresh = vm::refresh,
-                    disconnect = { vm.disconnect() },
-                    setAnimations = vm::setAnimations,
-                    setAlwaysMaxRefresh = vm::setAlwaysMaxRefresh,
-                    compileApps = vm::compileApps,
-                    clearCaches = vm::clearCaches,
-                    restoreOriginals = vm::restoreOriginals,
-                    restart = vm::restart,
-                    finish = vm::finish,
-                    finishWhenDone = vm::finishWhenDone
-                )
-            )
-        } else {
-            SetupContent(
-                state = state,
-                onPair = vm::pair,
-                onConnect = vm::connect,
-                onConnectManual = vm::connectManual,
-                onConnectUsb = { vm.connectUsb() },
-                needsNetworkPermission = needsNetworkPermission,
-                onAllowNetwork = onAllowNetwork,
-                onWifiOpened = { if (needsNetworkPermission) onAllowNetwork() }
-            )
+        Reveal(state.busy != null) {
+            Column(Modifier.padding(bottom = 12.dp)) { BusyBanner(state.busy.orEmpty(), state.busyHint) }
+        }
+        Reveal(state.message != null) {
+            state.message?.let { Column(Modifier.padding(bottom = 12.dp)) { MessageBanner(it, vm::dismissMessage) } }
+        }
+        AnimatedContent(
+            targetState = screen,
+            transitionSpec = {
+                if (reduced) fadeIn(tween(120)) togetherWith fadeOut(tween(120))
+                else (fadeIn(tween(320, delayMillis = 80)) + slideInVertically(Motion.sheet(reduced)) { it / 12 }) togetherWith
+                    fadeOut(tween(160))
+            },
+            label = "screen"
+        ) { target ->
+            ProvideEntrance(target) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (target) {
+                        Screen.DONE -> run?.let { r -> DoneContent(r, snapshot?.let(Plan::tips).orEmpty(), vm::tuneAnother) }
+                        Screen.RUN -> run?.let { r -> RunContent(r, vm::stop) }
+                        Screen.PLAN -> snapshot?.let { s ->
+                            PlanContent(
+                                state, s,
+                                onStart = vm::start,
+                                onDisconnect = { vm.disconnect() },
+                                onUndo = vm::restoreOriginals
+                            )
+                        }
+                        Screen.SETUP -> SetupContent(
+                            state = state,
+                            onPair = vm::pair,
+                            onConnect = vm::connect,
+                            onConnectManual = vm::connectManual,
+                            onConnectUsb = { vm.connectUsb() },
+                            needsNetworkPermission = needsNetworkPermission,
+                            onAllowNetwork = onAllowNetwork,
+                            onWifiOpened = { if (needsNetworkPermission) onAllowNetwork() }
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -140,10 +170,10 @@ fun AppScaffold(content: @Composable () -> Unit) {
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         content()
+        Spacer(Modifier.height(20.dp))
         AppsbyAdamSignoff()
     }
 }

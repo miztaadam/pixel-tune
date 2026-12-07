@@ -9,18 +9,25 @@ running on a phone instead.
 
 ## What it does
 
-- **Health check:** storage, temperature, battery health and cycles, time since last restart,
-  memory, and how recent the system update is.
-- **Faster animations:** Normal, Fast (0.5×) or Off.
-- **Always max refresh rate:** stops the screen dropping to 60 Hz.
-- **Clear app caches.**
-- **Optimize apps:** runs Android's overnight app compilation now. It runs **on his Pixel by
-  itself** (a detached script in `/data/local/tmp/pixeltune`), so you can unplug once it has
-  started. "Finish when it's done" has the Pixel turn debugging off, or restart, when it finishes.
-- **Restart** and **Put everything back** (original settings are saved before the first change).
-- **Finish:** turns off USB and Wireless debugging on his phone.
+Three screens: **connect**, **choose**, **run**.
 
-Every step shows how long it usually takes and whether you need to stay connected.
+1. **Connect** the phones (instructions for each brand are on screen).
+2. **Choose.** A health check (space, battery and memory rings, temperature, last restart, how
+   recent the system update is), a short "how it works", then one switch per change. The
+   recommended ones start on; anything already set is marked "Already done".
+3. **Start.** Each change runs in turn and is read back from the phone before the next one
+   starts, so a tick means it really took effect:
+   - **Faster animations** (0.5×): all three animation scales are read back.
+   - **Always max refresh rate**: the peak and minimum rates are read back.
+   - **Clear app caches**: free space is measured before and after.
+   - **Optimize apps**: Android's overnight app compilation, run now. It runs **on the other
+     phone by itself** (a detached script in `/data/local/tmp/pixeltune`), with what to do
+     afterwards already set, so you can unplug any time once it has started.
+   - **Restart** and/or **turn off debugging** at the end: confirmed by the phone letting go of
+     the connection.
+
+A summary follows, with anything only the phone's own menus can do. Original settings are saved
+before the first change, so animations and refresh rate can be put back.
 
 ## Phones and Android versions
 
@@ -61,9 +68,11 @@ enter the code in Pixel Tune. Both phones must be on the same network.
 - `adb/RemoteAdb.kt`, `adb/Discovery.kt`: Wi-Fi pairing and connection with
   [libadb-android](https://github.com/MuntashirAkon/libadb-android) (used under Apache-2.0), and
   mDNS discovery of the other phone.
-- `tune/`: the shell commands for each fix, the health probe and its parser, time estimates, and
-  the saved original settings.
-- `ui/`: Jetpack Compose screens in the Midnight theme.
+- `tune/`: what's offered and in what order (`Plan.kt`), the shell commands for each change, the
+  health probe and its parser, time estimates, and the saved original settings.
+- `ui/`: Jetpack Compose screens in Apods' Midnight theme, with its motion: staggered entrances,
+  springy presses with haptics, filling ring gauges and self-drawing ticks. With the phone's
+  animations off, everything snaps into place instead.
 
 ## Building and testing
 
