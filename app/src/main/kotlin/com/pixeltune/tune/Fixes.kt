@@ -1,6 +1,5 @@
 package com.pixeltune.tune
 
-import java.util.Base64
 import java.util.Locale
 
 /** Shell commands for each fix. Pure, so they can be unit tested. */
@@ -15,6 +14,8 @@ object Fixes {
     fun setAnimations(scale: Float): String =
         listOf(WINDOW, TRANSITION, ANIMATOR).joinToString("; ") { "settings put global $it ${num(scale)}" }
 
+    fun readAnimations(): String = listOf(WINDOW, TRANSITION, ANIMATOR).joinToString("; ") { "settings get global $it" }
+
     fun alwaysMaxRefresh(hz: Float): String =
         "settings put system $PEAK ${num(hz)}; settings put system $MIN ${num(hz)}"
 
@@ -28,7 +29,7 @@ object Fixes {
      */
     const val COMPILE_APPS = "cmd package bg-dexopt-job"
 
-    /** Fallback for builds where the background job can't be started from the shell. */
+    /** Fallback where the background job can't be started from the shell. */
     const val COMPILE_APPS_FALLBACK = "cmd package compile -m speed-profile -a"
 
     /** Where Pixel Tune keeps its files on the other phone. The shell user can write here. */
@@ -46,10 +47,12 @@ object Fixes {
         |trap '' HUP
         |D=$dir
         |echo "started $(date +%s) $$" > ${'$'}D/status
-        |out=$($COMPILE_APPS 2>&1); code=$?
+        |# Android 7 and newer have cmd; pm takes the same commands where it doesn't.
+        |if command -v cmd >/dev/null 2>&1; then P="cmd package"; else P=pm; fi
+        |out=$(${'$'}P bg-dexopt-job 2>&1); code=$?
         |case "${'$'}out" in
-        |  *Failure*|*"Unknown command"*|*Exception*)
-        |    out=$($COMPILE_APPS_FALLBACK 2>&1); code=$? ;;
+        |  *Failure*|*"Unknown command"*|*Exception*|*"Error:"*|*"not found"*)
+        |    out=$(${'$'}P compile -m speed-profile -a 2>&1); code=$? ;;
         |esac
         |echo "${'$'}out" | tail -n 20 > ${'$'}D/optimize.log
         |echo "finished $(date +%s) ${'$'}code" >> ${'$'}D/status
@@ -64,15 +67,13 @@ object Fixes {
      * `launched` once it is on its way.
      */
     fun startOptimize(dir: String = WORK_DIR): String {
-        val encoded = Base64.getEncoder().encodeToString(optimizeScript(dir).toByteArray())
         val run = "sh $dir/optimize.sh </dev/null >/dev/null 2>&1 &"
-        return listOf(
-            "mkdir -p $dir",
-            "rm -f $dir/status $dir/after $dir/optimize.log",
-            "echo $encoded | base64 -d > $dir/optimize.sh",
-            "if command -v setsid >/dev/null; then setsid $run else nohup $run fi",
-            "echo launched"
-        ).joinToString("; ")
+        // A quoted heredoc writes the script as-is, with no tools beyond the shell itself.
+        return "mkdir -p $dir; rm -f $dir/status $dir/after $dir/optimize.log; " +
+            "cat > $dir/optimize.sh <<'PIXELTUNE_EOF'\n" + optimizeScript(dir).trimEnd() + "\nPIXELTUNE_EOF\n" +
+            "if command -v setsid >/dev/null 2>&1; then setsid $run " +
+            "elif command -v nohup >/dev/null 2>&1; then nohup $run " +
+            "else $run fi; echo launched"
     }
 
     /**

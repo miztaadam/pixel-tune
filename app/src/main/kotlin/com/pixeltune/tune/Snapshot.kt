@@ -11,13 +11,13 @@ data class Snapshot(
 )
 
 data class AppCounts(
-    /** Apps he installed himself. */
+    /** Apps installed by the owner. */
     val user: Int,
     /** Every package, system ones included. */
     val total: Int
 )
 
-/** What his Pixel does by itself once optimizing finishes. */
+/** What the other phone does by itself once optimizing finishes. */
 enum class Afterwards { NOTHING, TURN_OFF, RESTART }
 
 /**
@@ -25,13 +25,13 @@ enum class Afterwards { NOTHING, TURN_OFF, RESTART }
  * the status file it writes, not tracked by this app.
  */
 data class OptimizeJob(
-    /** Times on his phone's clock, in seconds since 1970. */
+    /** Times on the other phone's clock, in seconds since 1970. */
     val startedAt: Long,
     val finishedAt: Long?,
     val exitCode: Int?,
     /** Whether the job's process was still alive when read. */
     val alive: Boolean,
-    /** His phone's clock when read, to work out elapsed time without trusting this phone's clock. */
+    /** The other phone's clock when read, to work out elapsed time without trusting this phone's clock. */
     val deviceNow: Long,
     val afterwards: Afterwards,
     /** This phone's clock when read, in milliseconds, so the elapsed time can tick on screen. */
@@ -62,8 +62,26 @@ data class DeviceInfo(
     val securityPatch: String,
     val serial: String,
     /** When the installed system build was made, in seconds since 1970, or 0 if unknown. */
-    val buildDateUtc: Long
-)
+    val buildDateUtc: Long,
+    /** ro.product.brand, e.g. "redmi" on a phone whose manufacturer is "Xiaomi". */
+    val brandName: String = "",
+    /** Whether the phone has the `settings` command (Android 4.2 and newer). */
+    val hasSettings: Boolean = true
+) {
+    val brand: Brand get() = Brand.detect(manufacturer, brandName)
+
+    /** "Samsung Galaxy S23" style name, without doubling the maker ("Google Pixel 8"). */
+    val displayName: String
+        get() {
+            val maker = manufacturer.replaceFirstChar { it.uppercase() }
+            return when {
+                model.isBlank() -> "The phone"
+                maker.isBlank() || model.startsWith(maker, ignoreCase = true) -> model
+                manufacturer.equals("google", true) -> model
+                else -> "$maker $model"
+            }
+        }
+}
 
 data class Health(
     val storageTotalKb: Long,

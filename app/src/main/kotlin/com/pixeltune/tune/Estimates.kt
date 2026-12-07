@@ -5,7 +5,7 @@ import kotlin.math.max
 
 /**
  * How long things take, for the times shown next to each step. Optimizing is the only slow one,
- * and it depends on how many apps he has and whether a system update just landed (everything
+ * and it depends on how many apps are installed and whether a system update just landed (everything
  * needs compiling again then). These are rough on purpose: shown as a range, never a promise.
  */
 object Estimates {

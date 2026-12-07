@@ -6,6 +6,11 @@ package com.pixeltune.tune
  */
 object Probe {
 
+    /**
+     * Uses only what every Android version has: getprop, cat, df, dumpsys, pm and the shell's own
+     * builtins. Filtering happens in [parse], not with grep or sed on the phone, because Android 5
+     * and older ship without them.
+     */
     val SCRIPT = listOf(
         "echo '##props'",
         "getprop ro.product.model",
@@ -15,14 +20,17 @@ object Probe {
         "getprop ro.build.version.security_patch",
         "getprop ro.serialno",
         "getprop ro.build.date.utc",
+        "getprop ro.product.brand",
+        "echo '##hassettings'",
+        "[ -x /system/bin/settings ] && echo yes",
         "echo '##df'",
-        "df -k /data | tail -n 1",
+        "df -k /data 2>/dev/null || df /data",
         "echo '##battery'",
         "dumpsys battery",
         "echo '##thermal'",
-        "dumpsys thermalservice | grep -E 'Thermal Status|Temperature\\{'",
+        "dumpsys thermalservice 2>/dev/null",
         "echo '##meminfo'",
-        "head -n 3 /proc/meminfo",
+        "cat /proc/meminfo",
         "echo '##uptime'",
         "cat /proc/uptime",
         "echo '##anim'",
@@ -33,10 +41,10 @@ object Probe {
         "settings get system peak_refresh_rate",
         "settings get system min_refresh_rate",
         "echo '##fps'",
-        "dumpsys display | grep -oE 'fps=[0-9.]+' | sort -u",
+        // grep keeps this small where it exists; older phones send the whole dump.
+        "if command -v grep >/dev/null; then dumpsys display | grep -iE 'fps|refreshrate'; else dumpsys display; fi",
         "echo '##apps'",
-        "pm list packages -3 2>/dev/null | wc -l",
-        "pm list packages 2>/dev/null | wc -l"
+        "pm list packages -3"
     ).joinToString("; ") + "; " + optimizeScript()
 
     /** Reads just the optimization status: quick enough to check every few seconds. */
@@ -46,9 +54,8 @@ object Probe {
         "echo '##optimize'",
         "cat $dir/status 2>/dev/null",
         "echo '##alive'",
-        // The pid on the started line, if that process is still the optimize script.
-        "p=$(sed -n 's/^started [0-9]* \\([0-9]*\\)$/\\1/p' $dir/status 2>/dev/null)",
-        "[ -n \"${'$'}p\" ] && grep -q optimize.sh /proc/${'$'}p/cmdline 2>/dev/null && echo yes",
+        // Prints the started process's command line, if it's still running.
+        "if [ -f $dir/status ]; then while read w t p; do [ \"${'$'}w\" = started ] && cat /proc/${'$'}p/cmdline 2>/dev/null; done < $dir/status; fi; echo",
         "echo '##after'",
         "cat $dir/after 2>/dev/null",
         "echo '##end'"
@@ -68,10 +75,12 @@ object Probe {
             sdk = prop(3).toIntOrNull() ?: 0,
             securityPatch = prop(4),
             serial = prop(5).ifEmpty { prop(0) },
-            buildDateUtc = prop(6).toLongOrNull() ?: 0L
+            buildDateUtc = prop(6).toLongOrNull() ?: 0L,
+            brandName = prop(7),
+            hasSettings = s["hassettings"].orEmpty().any { it.trim() == "yes" } || prop(3).toIntOrNull()?.let { it >= 17 } == true
         )
 
-        val (total, free) = parseDf(s["df"].orEmpty().firstOrNull().orEmpty())
+        val (total, free) = parseDf(s["df"].orEmpty())
         val battery = s["battery"].orEmpty()
         val meminfo = s["meminfo"].orEmpty()
         val health = Health(
@@ -88,7 +97,9 @@ object Probe {
             },
             skinTempC = skinTemperature(s["thermal"].orEmpty()),
             memTotalKb = meminfoKb(meminfo, "MemTotal"),
-            memAvailableKb = meminfoKb(meminfo, "MemAvailable"),
+            memAvailableKb = meminfoKb(meminfo, "MemAvailable").takeIf { it > 0 }
+                // Kernels before 3.14 have no MemAvailable: free plus reclaimable cache is close.
+                ?: (meminfoKb(meminfo, "MemFree") + meminfoKb(meminfo, "Cached") + meminfoKb(meminfo, "Buffers")),
             uptimeSeconds = s["uptime"].orEmpty().firstOrNull()?.trim()?.substringBefore(' ')
                 ?.toDoubleOrNull()?.toLong() ?: 0L
         )
@@ -103,10 +114,10 @@ object Probe {
             minRefreshRate = settingFloat(refresh.getOrNull(1)),
             maxRefreshRate = maxFps(s["fps"].orEmpty())
         )
-        val apps = s["apps"].orEmpty().map { it.trim().toIntOrNull() ?: 0 }
+        val userApps = s["apps"].orEmpty().count { it.trim().startsWith("package:") }
         return Snapshot(
             device, health, settings,
-            apps = AppCounts(apps.getOrElse(0) { 0 }, apps.getOrElse(1) { 0 }),
+            apps = AppCounts(userApps, 0),
             optimize = parseOptimize(s)
         )
     }
@@ -120,7 +131,7 @@ object Probe {
             startedAt = startedAt,
             finishedAt = finished?.getOrNull(1)?.toLongOrNull(),
             exitCode = finished?.getOrNull(2)?.toIntOrNull(),
-            alive = s["alive"].orEmpty().any { it.trim() == "yes" },
+            alive = s["alive"].orEmpty().any { "optimize.sh" in it },
             deviceNow = s["now"].orEmpty().firstOrNull()?.trim()?.toLongOrNull() ?: startedAt,
             afterwards = when (s["after"].orEmpty().firstOrNull()?.trim()) {
                 "restart" -> Afterwards.RESTART
@@ -144,11 +155,31 @@ object Probe {
         return result
     }
 
-    /** `df -k` data line: filesystem, size, used, available, use%, mount. Returns total and free KB. */
-    internal fun parseDf(line: String): Pair<Long, Long> {
+    /**
+     * Total and free KB of /data from `df`. Handles toybox (`df -k`: size, used, available in KB) and
+     * the toolbox df of Android 5 and older (`/data 12.6G 3.4G 9.2G 4096`), which ignores -k.
+     */
+    internal fun parseDf(lines: List<String>): Pair<Long, Long> {
+        val line = lines.lastOrNull { it.trim().endsWith("/data") || it.trim().startsWith("/data ") }
+            ?: lines.lastOrNull { it.isNotBlank() && !it.startsWith("Filesystem") }
+            ?: return 0L to 0L
         val cols = line.trim().split(Regex("\\s+"))
         if (cols.size < 4) return 0L to 0L
-        return (cols[1].toLongOrNull() ?: 0L) to (cols[3].toLongOrNull() ?: 0L)
+        return (sizeKb(cols[1]) ?: 0L) to (sizeKb(cols[3]) ?: 0L)
+    }
+
+    /** "117081612" (KB), or "12.6G" / "512M" / "800K" from old df. */
+    internal fun sizeKb(value: String): Long? {
+        value.toLongOrNull()?.let { return it }
+        val number = value.dropLast(1).toDoubleOrNull() ?: return null
+        val factor = when (value.last().uppercaseChar()) {
+            'K' -> 1.0
+            'M' -> 1024.0
+            'G' -> 1024.0 * 1024
+            'T' -> 1024.0 * 1024 * 1024
+            else -> return null
+        }
+        return (number * factor).toLong()
     }
 
     /** A `name: value` line from dumpsys output. */
@@ -159,10 +190,12 @@ object Probe {
     internal fun settingFloat(value: String?): Float? =
         value?.trim()?.takeUnless { it.isEmpty() || it == "null" }?.toFloatOrNull()
 
+    /** Highest rate the display reports, from `fps=120.0` or `refreshRate=120.0` anywhere in the dump. */
     internal fun maxFps(lines: List<String>): Float =
-        lines.mapNotNull { it.trim().removePrefix("fps=").toFloatOrNull() }
-            .filter { it in 1f..240f }
-            .maxOrNull() ?: 60f
+        lines.flatMap { line ->
+            Regex("(?:fps|refreshRate)[=:]\\s*([0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
+                .findAll(line).mapNotNull { it.groupValues[1].toFloatOrNull() }.toList()
+        }.filter { it in 30f..240f }.maxOrNull() ?: 60f
 
     internal fun meminfoKb(lines: List<String>, key: String): Long =
         lines.firstOrNull { it.startsWith("$key:") }

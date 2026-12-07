@@ -48,25 +48,26 @@ object Format {
 object Errors {
     fun explain(action: String, t: Throwable): String {
         val text = (t.message ?: t.javaClass.simpleName)
+        if (t is AppViewModel.BlockedByPhone) return t.brand.blockedFix
         if (action.contains("USB")) {
             return when {
                 t is AppViewModel.UsbPermissionDenied ->
                     "Pixel Tune needs your OK to use the cable. Tap Connect and choose OK, or unplug and plug in again."
                 t is kotlinx.coroutines.TimeoutCancellationException ->
-                    "He didn't tap Allow on his Pixel in time. Unlock his phone, then tap Connect and watch for the \"Allow USB debugging?\" message."
+                    "Nobody tapped Allow on the other phone in time. Unlock it, then tap Connect and watch for the \"Allow USB debugging?\" message."
                 else -> "Couldn't connect over the cable ($text). Unplug it, plug it back in, and tap Connect."
             }
         }
         return when {
             t is io.github.muntashirakon.adb.AdbPairingRequiredException ||
                 text.contains("pairing", true) && action != "Pairing" ->
-                "His phone hasn't paired with this one yet. On his Pixel, open Wireless debugging and tap \"Pair device with pairing code\"."
+                "The phone hasn't paired with this one yet. On it, open Wireless debugging and tap \"Pair device with pairing code\"."
             action == "Pairing" ->
-                "Pairing didn't work. Check the 6-digit code and that his pairing screen is still open, then try again."
+                "Pairing didn't work. Check the 6-digit code and that the pairing screen is still open, then try again."
             text.contains("timed out", true) || text.contains("timeout", true) ->
-                "His phone didn't answer. Make sure both phones are on the same Wi-Fi and his Wireless debugging is still on."
+                "The phone didn't answer. Make sure both phones are on the same Wi-Fi and its Wireless debugging is still on."
             text.contains("refused", true) || text.contains("unreachable", true) ->
-                "Couldn't reach his phone. Wireless debugging may have turned off: check it's on, then try again."
+                "Couldn't reach the phone. Wireless debugging may have turned off: check it's on, then try again."
             else -> "$action didn't work: $text"
         }
     }

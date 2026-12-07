@@ -24,8 +24,8 @@ import java.util.concurrent.TimeoutException
 import kotlin.coroutines.resume
 
 /**
- * ADB over a USB cable, with this phone as the USB host and his Pixel as the device. Uses the
- * same RSA key as wireless debugging; over USB his Pixel shows "Allow USB debugging?" instead of
+ * ADB over a USB cable, with this phone as the USB host and the other phone as the device. Uses the
+ * same RSA key as wireless debugging; over USB the other phone shows "Allow USB debugging?" instead of
  * asking for a pairing code.
  */
 class UsbAdb(context: Context) {
@@ -66,13 +66,13 @@ class UsbAdb(context: Context) {
     }
 
     /**
-     * Opens the cable connection and authenticates. [onAwaitingApproval] runs if his Pixel is
+     * Opens the cable connection and authenticates. [onAwaitingApproval] runs if the other phone is
      * showing "Allow USB debugging?", so the screen can tell you to look at it.
      */
     suspend fun connect(device: UsbDevice, onAwaitingApproval: () -> Unit): String = withContext(Dispatchers.IO) {
         hangUpNow()
         val manager = usb ?: throw IOException("This phone doesn't support USB devices")
-        val intf = adbInterface(device) ?: throw IOException("USB debugging isn't on on his Pixel")
+        val intf = adbInterface(device) ?: throw IOException("USB debugging isn't on on the other phone")
         val connection = manager.openDevice(device) ?: throw IOException("Couldn't open the USB connection")
         if (!connection.claimInterface(intf, true)) {
             connection.close()
@@ -82,7 +82,7 @@ class UsbAdb(context: Context) {
         val newClient = AdbClient(transport, keys.privateKey, keys.certificate.publicKey as RSAPublicKey)
         newClient.onAwaitingApproval = onAwaitingApproval
         client = newClient
-        // Long enough for him to find his phone and tap Allow.
+        // Long enough to find the phone and tap Allow.
         newClient.connect(timeoutMs = 90_000)
     }
 
@@ -119,7 +119,7 @@ class UsbAdb(context: Context) {
             while (offset < bytes.size) {
                 val length = minOf(MAX_TRANSFER, bytes.size - offset)
                 val sent = connection.bulkTransfer(outEndpoint, bytes, offset, length, WRITE_TIMEOUT_MS)
-                if (sent < 0) throw IOException("Couldn't send to his phone over USB")
+                if (sent < 0) throw IOException("Couldn't send to the phone over USB")
                 offset += sent
             }
             // A transfer that fills whole packets needs an empty one after it to mark its end.

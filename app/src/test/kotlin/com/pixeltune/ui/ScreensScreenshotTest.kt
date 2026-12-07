@@ -62,6 +62,15 @@ class ScreensScreenshotTest(private val screen: String) {
                             ),
                             onPair = { _, _, _, _ -> }, onConnect = {}, onConnectManual = { _, _ -> }
                         )
+                        "old" -> {
+                            val old = Snapshot(
+                                DeviceInfo("SM-G900F", "samsung", "5.0", 21, "", "6d1a2b3c", 1420070400, "samsung"),
+                                Health(12_897_484, 8_598_323, 54, 28.5f, "Good", null, null, null, 1_857_688, 620_892, 41 * 86_400L),
+                                TuneSettings(1f, 1f, 1f, null, null, 60f),
+                                apps = AppCounts(31, 0)
+                            )
+                            DashboardContent(UiState(phase = Phase.CONNECTED, link = Link.USB, snapshot = old), old, DashboardActions())
+                        }
                         "optimizing" -> {
                             val now = System.currentTimeMillis()
                             val job = OptimizeJob(1_000, null, null, true, 1_000 + 3 * 60 + 12, Afterwards.NOTHING, now)
@@ -100,6 +109,6 @@ class ScreensScreenshotTest(private val screen: String) {
     companion object {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun cases(): List<Array<Any>> = listOf(arrayOf("setup"), arrayOf("dashboard"), arrayOf("optimizing"))
+        fun cases(): List<Array<Any>> = listOf(arrayOf("setup"), arrayOf("dashboard"), arrayOf("optimizing"), arrayOf("old"))
     }
 }

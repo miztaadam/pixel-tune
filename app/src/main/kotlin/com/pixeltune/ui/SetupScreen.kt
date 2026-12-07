@@ -18,7 +18,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixeltune.adb.FoundService
+import com.pixeltune.tune.Brand
 
 /** One phone on the network, with whichever of its services were found. */
 data class FoundPhone(val host: String, val serial: String?, val pairing: FoundService?, val connect: FoundService?)
@@ -64,7 +70,7 @@ fun SetupContent(
     var pairTarget by remember { mutableStateOf<FoundPhone?>(null) }
     val idle = state.busy == null
 
-    Header("Pixel Tune", "Speed up his Pixel from your phone")
+    Header("Pixel Tune", "Speed up any Android phone from yours")
 
     UsbCard(state, idle, onConnectUsb)
 
@@ -77,7 +83,7 @@ fun SetupContent(
             Column(Modifier.weight(1f)) {
                 Text("Use Wi-Fi instead", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "No cable needed, but both phones must be on the same Wi-Fi, and some networks block it.",
+                    "Android 11 or newer only. No cable, but both phones must be on the same Wi-Fi, and some networks block it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -110,6 +116,7 @@ fun Header(title: String, subtitle: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
     MidnightCard {
@@ -134,17 +141,17 @@ private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(
                     when (state.usb) {
-                        UsbStatus.NOTHING -> "Waiting for his Pixel…"
+                        UsbStatus.NOTHING -> "Waiting for the phone…"
                         UsbStatus.NO_DEBUGGING -> "Plugged in, but USB debugging is off"
-                        UsbStatus.READY -> "${state.usbName ?: "His phone"} is plugged in"
-                        UsbStatus.WAITING_FOR_ALLOW -> "Look at his Pixel and tap Allow"
+                        UsbStatus.READY -> "${state.usbName ?: "The phone"} is plugged in"
+                        UsbStatus.WAITING_FOR_ALLOW -> "Look at the other phone and tap Allow"
                     },
                     style = MaterialTheme.typography.bodyLarge
                 )
                 Text(
                     when (state.usb) {
                         UsbStatus.NOTHING -> "Plug the cable into both phones. Nothing after 10 seconds? See below."
-                        UsbStatus.NO_DEBUGGING -> "Do steps 1 and 2 below on his Pixel, then unplug and plug in again."
+                        UsbStatus.NO_DEBUGGING -> "Do steps 1 and 2 below on the other phone, then unplug and plug in again."
                         UsbStatus.READY -> if (idle) "Tap Connect." else "Connecting…"
                         UsbStatus.WAITING_FOR_ALLOW -> "Unlock it, tick \"Always allow from this computer\", then tap Allow."
                     },
@@ -159,11 +166,35 @@ private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
         }
 
         HairDivider(Modifier.padding(vertical = 18.dp))
-        Step(1, "On his Pixel, open Settings → About phone and tap Build number 7 times, until it says you're a developer. It may ask for his PIN.")
-        Step(2, "Go to Settings → System → Developer options and turn on USB debugging.")
-        Step(3, "Connect the phones with a USB-C to USB-C cable. It needs to be one that carries data: most phone cables do.")
+        var brand by rememberSaveable { mutableStateOf(Brand.OTHER) }
+        // Once a phone is plugged in, USB says who made it: show that brand's steps.
+        LaunchedEffect(state.usbMaker, state.usbName) {
+            val maker = state.usbMaker.orEmpty()
+            if (maker.isNotBlank() || state.usbName != null) {
+                Brand.detect(maker, state.usbName.orEmpty()).takeIf { it != Brand.OTHER }?.let { brand = it }
+            }
+        }
+        Text("Which phone are you tuning?", style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Brand.entries.forEach { b ->
+                FilterChip(
+                    selected = brand == b,
+                    onClick = { brand = b },
+                    label = { Text(b.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                    )
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Step(1, "On that phone: ${brand.buildNumberSteps}, until it says you're a developer. It may ask for the PIN.")
+        Step(2, "Then open ${brand.developerOptionsSteps} and turn on USB debugging." + (brand.extraSwitch?.let { " $it" } ?: ""))
+        Step(3, "Connect the phones with a cable that carries data: USB-C to USB-C, or USB-C to micro-USB for older phones. Most phone cables do.")
         Step(4, "On your phone, tap OK when asked to let Pixel Tune use the USB device.")
-        Step(5, "On his Pixel, tick \"Always allow from this computer\" and tap Allow. That's it: the health check appears here.", last = true)
+        Step(5, "On that phone, tick \"Always allow from this computer\" and tap Allow (phones older than Android 4.2 don't ask). The health check then appears here.", last = true)
 
         var help by rememberSaveable { mutableStateOf(false) }
         HairDivider(Modifier.padding(top = 18.dp, bottom = 6.dp))
@@ -178,13 +209,13 @@ private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
                 Tip(
                     "Your phone has to be in charge of the cable. Pull down from the top of your phone, tap the " +
-                        "USB notification, and set \"USB controlled by\" to \"This device\". On his Pixel, set it to " +
+                        "USB notification, and set \"USB controlled by\" to \"This device\". On the other phone, set it to " +
                         "\"Connected device\"."
                 )
                 Tip("Unplug and plug in again, or turn the cable round so the other end is in your phone.")
                 Tip("Try a different cable. Some cheap ones only charge.")
                 Tip("A USB-C OTG adapter on your phone's end makes your phone the one in charge.")
-                Tip("Your phone charges his while they're connected. That's normal.")
+                Tip("Your phone charges the other one while they're connected. That's normal.")
             }
         }
     }
@@ -215,7 +246,7 @@ private fun WifiSetup(
         MidnightCard {
             Text("Allow access to your Wi-Fi network", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Pixel Tune needs it to find and talk to his phone. It doesn't connect to anything else.",
+                "Pixel Tune needs it to find and talk to the phone. It doesn't connect to anything else.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -225,7 +256,7 @@ private fun WifiSetup(
     }
     val anyPaired = state.paired.isNotEmpty()
     MidnightCard {
-        Text(if (anyPaired) "Connect again" else "Get his Pixel ready", style = MaterialTheme.typography.titleMedium)
+        Text(if (anyPaired) "Connect again" else "Get the phone ready", style = MaterialTheme.typography.titleMedium)
         Text(
             if (anyPaired) "About 30 seconds. You only pair once."
             else "About 2 minutes the first time. After that, reconnecting takes seconds.",
@@ -235,14 +266,14 @@ private fun WifiSetup(
         Spacer(Modifier.height(14.dp))
         if (anyPaired) {
             Step(1, "Put both phones on the same Wi-Fi.")
-            Step(2, "On his Pixel: Settings → System → Developer options → turn on Wireless debugging.")
-            Step(3, "His phone appears below and this one connects by itself.", last = true)
+            Step(2, "On the other phone: Developer options → turn on Wireless debugging.")
+            Step(3, "The phone appears below and this one connects by itself.", last = true)
         } else {
             Step(1, "Put both phones on the same Wi-Fi. A hotspot from one of them works too.")
-            Step(2, "On his Pixel, open Settings → About phone and tap Build number 7 times, until it says you're a developer. It may ask for his PIN.")
-            Step(3, "Go to Settings → System → Developer options and turn on Wireless debugging. Tap Allow if it asks about this network.")
+            Step(2, "On the phone, turn on Developer options: tap Build number 7 times in Settings → About phone (Samsung: → Software information). It may ask for the PIN.")
+            Step(3, "In Developer options (Pixel: Settings → System), turn on Wireless debugging. Tap Allow if it asks about this network.")
             Step(4, "Tap the words Wireless debugging to open it, then tap Pair device with pairing code. Leave that code on screen.")
-            Step(5, "His phone appears below. Tap Pair and type the 6-digit code. It connects straight after.", last = true)
+            Step(5, "The phone appears below. Tap Pair and type the 6-digit code. It connects straight after.", last = true)
         }
     }
 
@@ -254,7 +285,7 @@ private fun WifiSetup(
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text("Looking for his phone…", style = MaterialTheme.typography.bodyLarge)
+                    Text("Looking for the phone…", style = MaterialTheme.typography.bodyLarge)
                     Text(
                         "It shows up here once Wireless debugging is on.",
                         style = MaterialTheme.typography.bodySmall,
@@ -331,7 +362,7 @@ private fun PairDialog(host: String, onDismiss: () -> Unit, onPair: (String) -> 
         text = {
             Column {
                 Text(
-                    "Enter the 6-digit code shown on his Pixel.",
+                    "Enter the 6-digit code shown on the other phone.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -373,7 +404,7 @@ private fun ManualEntry(
             Column(Modifier.weight(1f)) {
                 Text("Not showing up?", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Type the address from his screen instead.",
+                    "Type the address from the other phone's screen instead.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -383,8 +414,8 @@ private fun ManualEntry(
         if (open) {
             Spacer(Modifier.height(14.dp))
             Text(
-                "To pair: use the IP address & port and the code from his pairing pop-up. " +
-                    "To connect after pairing: use the IP address & port at the top of his Wireless debugging screen and leave the code empty.",
+                "To pair: use the IP address & port and the code from the pairing pop-up. " +
+                    "To connect after pairing: use the IP address & port at the top of its Wireless debugging screen and leave the code empty.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

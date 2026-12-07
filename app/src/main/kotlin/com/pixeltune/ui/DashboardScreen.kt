@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import com.pixeltune.tune.Afterwards
+import com.pixeltune.tune.Brand
+import com.pixeltune.tune.Capabilities
+import com.pixeltune.tune.Support
 import com.pixeltune.tune.Estimates
 import com.pixeltune.tune.OptimizeJob
 import com.pixeltune.tune.Snapshot
@@ -74,8 +77,11 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
     val estimate = AppViewModel.estimateFor(snapshot)
     val job = snapshot.optimize
     val optimizing = job?.state == OptimizeJob.State.RUNNING
+    val animSupport = Capabilities.animations(snapshot)
+    val refreshSupport = Capabilities.refreshRate(snapshot)
+    val optimizeSupport = Capabilities.optimize(snapshot)
 
-    // Ticks once a second while optimizing, so elapsed time moves without asking his phone.
+    // Ticks once a second while optimizing, so elapsed time moves without asking the phone.
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     if (optimizing) {
         LaunchedEffect(job) {
@@ -85,7 +91,11 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Header(d.model, "Android ${d.android}" + if (d.securityPatch.isNotEmpty()) " · update ${Format.patch(d.securityPatch)}" else "")
+            Header(
+                d.displayName,
+                Brand.androidName(d.sdk, d.android) +
+                    if (d.securityPatch.isNotEmpty()) " · update ${Format.patch(d.securityPatch)}" else ""
+            )
         }
         IconButton(onClick = actions.refresh, enabled = idle) { Icon(Icons.Outlined.Refresh, "Check again") }
     }
@@ -112,10 +122,11 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
         HealthRow("Storage", "${Format.size(h.storageFreeKb)} free of ${Format.size(h.storageTotalKb)}", storageLevel)
         UsageBar(1f - freeFraction, levelColor(storageLevel))
         if (storageLevel == Level.BAD || storageLevel == Level.WARN) {
-            Hint("A nearly full phone slows down. Clear app caches below, or delete old videos and apps he doesn't use.")
+            Hint("A nearly full phone slows down. Clear app caches below, or delete old videos and apps nobody uses.")
         }
         RowDivider()
 
+        if (h.thermalStatus != null || h.skinTempC != null) {
         val thermalLevel = when (h.thermalStatus) {
             null, 0 -> Level.GOOD
             1 -> Level.WARN
@@ -127,9 +138,10 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
             thermalLevel
         )
         if ((h.thermalStatus ?: 0) >= 2) {
-            Hint("Pixels slow themselves down when hot. Take the case off, stop charging, and let it cool before judging the speed.")
+            Hint("Phones slow themselves down when hot. Take the case off, stop charging, and let it cool before judging the speed.")
         }
         RowDivider()
+        }
 
         val batteryLevel = when (h.batteryHealth) {
             "Good", null -> Level.GOOD
@@ -159,16 +171,20 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
             RowDivider()
             val ageDays = (System.currentTimeMillis() / 1000 - d.buildDateUtc) / 86_400
             HealthRow("System build", Format.date(d.buildDateUtc), if (ageDays < 45) Level.WARN else Level.GOOD)
-            if (ageDays < 45) Hint("A recent system update: apps run slower until they're optimized again. Run \"Optimize apps\" below.")
+            if (ageDays < 45 && optimizeSupport == Support.Available) {
+                Hint("A recent system update: apps run slower until they're optimized again. Run \"Optimize apps\" below.")
+            }
         }
     }
 
     // ---- Fixes ----
     SectionLabel("Speed fixes")
 
-    FixCard(
+    if (animSupport is Support.Unavailable) {
+        UnavailableCard("Faster animations", animSupport.why)
+    } else FixCard(
         title = "Faster animations",
-        body = "Makes opening apps and switching screens feel quicker. The biggest change he'll notice.",
+        body = "Makes opening apps and switching screens feel quicker. The change people notice most.",
         timing = "Instant"
     ) {
         val current = t.animationScale
@@ -193,8 +209,8 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
         )
     }
 
-    if (t.maxRefreshRate > 60f) {
-        FixCard(
+    when (refreshSupport) {
+        Support.Available -> FixCard(
             title = "Always ${t.maxRefreshRate.toInt()} Hz",
             body = "Stops the screen dropping to 60 Hz, which can make scrolling stutter. Uses a little more battery.",
             timing = "Instant",
@@ -202,6 +218,13 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
                 Switch(checked = t.alwaysMaxRefresh, onCheckedChange = actions.setAlwaysMaxRefresh, enabled = idle)
             }
         )
+        is Support.OnThePhone -> FixCard(
+            title = "Smoother screen (${t.maxRefreshRate.toInt()} Hz)",
+            body = "This phone keeps its own refresh-rate setting, so set it there: ${refreshSupport.steps}. " +
+                "Makes scrolling smoother, for a little more battery.",
+            timing = "About 20 seconds, on the phone itself"
+        )
+        else -> Unit
     }
 
     FixCard(
@@ -212,13 +235,18 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
         SecondaryButton("Clear caches", actions.clearCaches, enabled = idle)
     }
 
-    OptimizeCard(job, estimate, snapshot.apps.user, nowMs, idle, usb, actions.compileApps)
+    when (optimizeSupport) {
+        Support.Available -> OptimizeCard(job, estimate, snapshot.apps.user, nowMs, idle, usb, actions.compileApps)
+        is Support.NotNeeded -> UnavailableCard("Optimize apps", optimizeSupport.why, notNeeded = true)
+        is Support.Unavailable -> UnavailableCard("Optimize apps", optimizeSupport.why)
+        is Support.OnThePhone -> Unit
+    }
 
     FixCard(
-        title = "Restart his phone",
+        title = "Restart the phone",
         body = "Optional, and best done last. Clears out apps stuck in the background. It also turns debugging " +
             "off and disconnects you, so you're finished once you tap it.",
-        timing = "About a minute on his Pixel · disconnects you"
+        timing = "About a minute on the phone · disconnects you"
     ) {
         SecondaryButton("Restart", { confirmRestart = true }, enabled = idle)
     }
@@ -242,7 +270,7 @@ fun DashboardContent(state: UiState, snapshot: Snapshot, actions: DashboardActio
         AlertDialog(
             onDismissRequest = { confirmRestart = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Restart his phone?") },
+            title = { Text("Restart the phone?") },
             text = {
                 Text(
                     if (optimizing) "Optimizing is still running, and restarting now stops it partway. To restart " +
@@ -267,16 +295,22 @@ private fun PlanCard(state: UiState, snapshot: Snapshot, estimate: Estimates.Min
     val job = snapshot.optimize
     data class Step(val title: String, val time: String, val done: Boolean, val active: Boolean = false)
     val steps = buildList {
-        add(Step("Faster animations: tap Fast", "instant", (t.animationScale ?: 1f) <= 0.5f))
-        if (t.maxRefreshRate > 60f) add(Step("Turn on Always ${t.maxRefreshRate.toInt()} Hz", "instant", t.alwaysMaxRefresh))
+        if (Capabilities.animations(snapshot) == Support.Available) {
+            add(Step("Faster animations: tap Fast", "instant", (t.animationScale ?: 1f) <= 0.5f))
+        }
+        when (Capabilities.refreshRate(snapshot)) {
+            Support.Available -> add(Step("Turn on Always ${t.maxRefreshRate.toInt()} Hz", "instant", t.alwaysMaxRefresh))
+            is Support.OnThePhone -> add(Step("Set the screen to ${t.maxRefreshRate.toInt()} Hz in its settings", "about 20 seconds", false))
+            else -> Unit
+        }
         add(Step("Clear app caches", "under a minute", state.cachesCleared))
-        add(
+        if (Capabilities.optimize(snapshot) == Support.Available) add(
             Step(
                 "Optimize apps",
                 when (job?.state) {
-                    OptimizeJob.State.RUNNING -> "running on his Pixel"
+                    OptimizeJob.State.RUNNING -> "running on the phone"
                     OptimizeJob.State.FINISHED -> "done"
-                    else -> "${estimate.text}, runs on his Pixel"
+                    else -> "${estimate.text}, runs on the phone"
                 },
                 job?.state == OptimizeJob.State.FINISHED,
                 active = job?.state == OptimizeJob.State.RUNNING
@@ -286,9 +320,11 @@ private fun PlanCard(state: UiState, snapshot: Snapshot, estimate: Estimates.Min
     }
     MidnightCard {
         Text(
-            "Work down this list. Your part takes about 2 minutes. Optimizing then runs on his Pixel by itself " +
-                "for ${estimate.text}, and you don't need to stay " +
-                (if (state.link == Link.USB) "plugged in" else "connected") + " for it.",
+            if (Capabilities.optimize(snapshot) == Support.Available) {
+                "Work down this list. Your part takes about 2 minutes. Optimizing then runs on the phone by itself " +
+                    "for ${estimate.text}, and you don't need to stay " +
+                    (if (state.link == Link.USB) "plugged in" else "connected") + " for it."
+            } else "Work down this list. It takes about 2 minutes.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -321,7 +357,9 @@ private fun PlanCard(state: UiState, snapshot: Snapshot, estimate: Estimates.Min
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            "Restarting is optional. If you want it, pick \"Restart when it's done\" under Finish.",
+            if (snapshot.optimize?.state == OptimizeJob.State.RUNNING) {
+                "Restarting is optional. If you want it, pick \"Restart when it's done\" under Finish."
+            } else "Restarting is optional. If you want it, tap Restart the phone as the very last step: it finishes up too.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -352,7 +390,7 @@ private fun OptimizeCard(
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Midnight.ReadyGreen)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Running on his Pixel · ${Estimates.elapsed(elapsed)} so far",
+                    "Running on the phone · ${Estimates.elapsed(elapsed)} so far",
                     style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -365,14 +403,14 @@ private fun OptimizeCard(
             Spacer(Modifier.height(14.dp))
             OkToLeave(
                 (if (usb) "You can unplug the cable now. " else "You can disconnect now. ") +
-                    "The work is happening on his Pixel and doesn't need your phone. " +
-                    "He can keep using his phone meanwhile, but it shouldn't restart until it's done."
+                    "The work is happening on the phone and doesn't need your phone. " +
+                    "The phone can be used as normal meanwhile, but shouldn't restart until it's done."
             )
             if (job.afterwards != Afterwards.NOTHING) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (job.afterwards == Afterwards.RESTART) "When it's done, his Pixel restarts by itself."
-                    else "When it's done, his Pixel turns off debugging by itself.",
+                    if (job.afterwards == Afterwards.RESTART) "When it's done, the phone restarts by itself."
+                    else "When it's done, the phone turns off debugging by itself.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -385,7 +423,7 @@ private fun OptimizeCard(
         ) {
             StatusLine(
                 if (job.exitCode == 0 || job.exitCode == null) Level.GOOD else Level.WARN,
-                "Done on his Pixel · took ${Estimates.elapsed(job.elapsedSeconds(nowMs))}"
+                "Done on the phone · took ${Estimates.elapsed(job.elapsedSeconds(nowMs))}"
             )
             Spacer(Modifier.height(14.dp))
             SecondaryButton("Run again", start, enabled = idle)
@@ -393,14 +431,14 @@ private fun OptimizeCard(
         else -> FixCard(
             title = "Optimize apps",
             body = body,
-            timing = listOfNotNull(estimate.text, appsNote).joinToString(" · ") + " · runs on his Pixel"
+            timing = listOfNotNull(estimate.text, appsNote).joinToString(" · ") + " · runs on the phone"
         ) {
             if (job?.state == OptimizeJob.State.CUT_OFF) {
                 StatusLine(Level.WARN, "The last run stopped before finishing. Run it again.")
                 Spacer(Modifier.height(10.dp))
             }
             Text(
-                "Stay connected for the few seconds it takes to start. Once it says it's running on his Pixel, " +
+                "Stay connected for the few seconds it takes to start. Once it says it's running on the phone, " +
                     (if (usb) "you can unplug." else "you can disconnect."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -419,7 +457,7 @@ private fun FinishCard(optimizing: Boolean, job: OptimizeJob?, uptimeSeconds: Lo
         if (optimizing) {
             var restart by rememberSaveable { mutableStateOf(uptimeSeconds > 7 * 86_400) }
             Text(
-                "Optimizing is still running, so his Pixel can finish up by itself: when it's done, it " +
+                "Optimizing is still running, so the phone can finish up by itself: when it's done, it " +
                     (if (restart) "restarts and turns off debugging." else "turns off debugging.") +
                     (if (usb) " You can unplug straight away and put your phone down." else " You disconnect straight away and can put your phone down."),
                 style = MaterialTheme.typography.bodyMedium,
@@ -444,7 +482,7 @@ private fun FinishCard(optimizing: Boolean, job: OptimizeJob?, uptimeSeconds: Lo
             Timing(if (usb) "A few seconds · then unplug" else "A few seconds · then you're free to go")
         } else {
             Text(
-                "Turns off debugging on his phone" + (if (usb) ". Then you can unplug." else " and disconnects.") + " The changes stay." +
+                "Turns off debugging on the phone" + (if (usb) ". Then you can unplug." else " and disconnects.") + " The changes stay." +
                     if (job?.state == OptimizeJob.State.FINISHED || job == null) "" else
                         " Start optimizing first if you haven't: you can still leave straight after.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -455,6 +493,19 @@ private fun FinishCard(optimizing: Boolean, job: OptimizeJob?, uptimeSeconds: Lo
             Spacer(Modifier.height(8.dp))
             Timing("Instant")
         }
+    }
+}
+
+/** A fix this phone doesn't need or can't do, with why, so nothing silently goes missing. */
+@Composable
+private fun UnavailableCard(title: String, why: String, notNeeded: Boolean = false) {
+    MidnightCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Pill(if (notNeeded) "Not needed" else "Not available", if (notNeeded) Level.GOOD else Level.NEUTRAL)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -1,8 +1,8 @@
 # Pixel Tune
 
-Speeds up a Google Pixel from another Android phone. Install it on **your** phone, connect his
-Pixel with a USB-C cable (or over Wi-Fi), and it checks the Pixel's health and applies speed fixes,
-each one undoable.
+Speeds up any Android phone from another Android phone. Install it on **your** phone, connect the
+other phone with a USB cable (or over Wi-Fi on Android 11+), and it checks the phone's health and
+applies speed fixes, each one undoable.
 
 Under the hood it is an ADB client: the same thing a computer uses for USB or wireless debugging,
 running on a phone instead.
@@ -22,14 +22,36 @@ running on a phone instead.
 
 Every step shows how long it usually takes and whether you need to stay connected.
 
+## Phones and Android versions
+
+| | Connect | Animations | Refresh rate | Optimize apps | Caches, restart, finish |
+| --- | --- | --- | --- | --- | --- |
+| Android 11+ | USB or Wi-Fi | ✓ | ✓ (10+) | ✓ | ✓ |
+| Android 7–10 | USB | ✓ | Android 10: ✓ | ✓ | ✓ |
+| Android 5–6 | USB | ✓ | – | not needed: apps are fully compiled at install | ✓ |
+| Android 4.2–4.4 | USB | ✓ | – | not available | ✓ |
+| Android 4.1 and older | USB (no "Allow" prompt) | not available | – | not available | ✓ |
+
+The health check uses only commands every version has (no grep or sed on the phone), and parses
+both toybox and old toolbox output.
+
+Brands:
+
+- **Samsung, Xiaomi/Redmi/POCO, OnePlus/Oppo/Realme** keep their own refresh-rate setting, so the
+  app says where it is in the phone's Settings instead of changing it.
+- **Xiaomi** needs *USB debugging (Security settings)* on, and **Oppo/Realme/OnePlus** may need
+  *Disable permission monitoring*, before settings can be changed. The app spots a refused change
+  and says which switch to turn on.
+- The setup steps follow the brand: picked automatically from the USB device, or by hand.
+
 ## Connecting
 
-**USB (recommended):** on his Pixel turn on Developer options and **USB debugging**, connect the
-phones with a USB-C cable, tap OK on your phone, then "Always allow" and Allow on his. Your phone
-must be the USB host: if nothing appears, set "USB controlled by: This device" in your phone's USB
-notification.
+**USB (recommended, any Android version):** on the other phone turn on Developer options and **USB
+debugging**, connect the phones with a USB-C (or USB-C to micro-USB) cable, tap OK on your phone,
+then "Always allow" and Allow on the other. Your phone must be the USB host: if nothing appears, set
+"USB controlled by: This device" in your phone's USB notification.
 
-**Wi-Fi:** turn on **Wireless debugging** on his Pixel, tap "Pair device with pairing code", and
+**Wi-Fi (Android 11+):** turn on **Wireless debugging** on the other phone, tap "Pair device with pairing code", and
 enter the code in Pixel Tune. Both phones must be on the same network.
 
 ## Code

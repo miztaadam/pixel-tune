@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         if (hasNetworkPermission()) {
             vm.startDiscovery()
         } else {
-            // Only needed for Wi-Fi: asked for when he opens "Use Wi-Fi instead".
+            // Only needed for Wi-Fi: asked for when someone opens "Use Wi-Fi instead".
             needsNetworkPermission.value = true
         }
     }

@@ -97,7 +97,7 @@ class AdbClient(
         } catch (t: TimeoutCancellationException) {
             streams.remove(stream.localId)
             if (stream.remoteId != 0) runCatching { send(A_CLSE, stream.localId, stream.remoteId) }
-            throw IOException("His phone took too long to answer", t)
+            throw IOException("The phone took too long to answer", t)
         }
         return synchronized(stream.output) { stream.output.toString(Charsets.UTF_8.name()) }
     }
@@ -161,7 +161,7 @@ class AdbClient(
                     send(A_CLSE, stream.localId, stream.remoteId)
                     stream.done.complete(Unit)
                 } else {
-                    stream.done.completeExceptionally(IOException("His phone refused to run the command"))
+                    stream.done.completeExceptionally(IOException("The phone refused to run the command"))
                 }
             }
         }
