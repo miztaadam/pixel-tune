@@ -49,7 +49,14 @@ object Errors {
     fun explain(action: String, t: Throwable): String {
         val text = (t.message ?: t.javaClass.simpleName)
         if (t is AppViewModel.BlockedByPhone) return t.brand.blockedFix
+        if (action == AppViewModel.READING_SELF) {
+            return "Connected, but this phone didn't answer the health check ($text). Turn Wireless debugging " +
+                "off and on again, then tap Connect."
+        }
         if (action.contains("this phone")) {
+            if (t is io.github.muntashirakon.adb.AdbPairingRequiredException || text.contains("pair", true)) {
+                return "This phone has forgotten aTuneup's pairing. Pair again: step 4."
+            }
             return "Couldn't connect to this phone's Wireless debugging ($text). Check it's still on: it turns " +
                 "itself off when the Wi-Fi changes. Then tap Connect."
         }

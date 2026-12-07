@@ -22,6 +22,7 @@ import com.pixeltune.tune.Plan
 import com.pixeltune.tune.Probe
 import com.pixeltune.tune.Snapshot
 import com.pixeltune.tune.StepKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -226,42 +228,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             match
         }
-        if (connect != null) connectSelfNow(connect.port)
+        if (connect != null) connectSelfNow(connect)
         else message("Paired. Close the pairing pop-up; this phone connects by itself.")
     }
 
     /** Connects to this phone now, e.g. after disconnecting from it. */
     fun connectSelf() {
         val connect = selfDiscovery.found.value.firstOrNull { it.kind == FoundService.Kind.CONNECT } ?: return
-        run("Connecting to this phone", "Takes a few seconds") { connectSelfNow(connect.port) }
+        run(CONNECTING_SELF, CONNECTING_SELF_HINT) { connectSelfNow(connect) }
     }
 
     private fun autoConnectSelf(connect: FoundService?) {
         val s = _state.value
         if (connect == null || s.target != Target.SELF || !s.selfPaired || skipSelf) return
         if (s.phase != Phase.SETUP || s.busy != null) return
-        run("Connecting to this phone", "Takes a few seconds") { connectSelfNow(connect.port) }
+        run(CONNECTING_SELF, CONNECTING_SELF_HINT) { connectSelfNow(connect) }
     }
 
-    private suspend fun connectSelfNow(port: Int) {
+    /**
+     * Connects to this phone's own Wireless debugging: at 127.0.0.1 first, then at its own Wi-Fi
+     * address, which some phones need. Each try, and the health check after, has a time limit, so
+     * a phone that stops answering ends in a message instead of an endless spinner.
+     */
+    private suspend fun connectSelfNow(connect: FoundService) {
         skipSelf = true
+        stage(CONNECTING_SELF, CONNECTING_SELF_HINT)
         _state.update { it.copy(phase = Phase.CONNECTING) }
-        try {
-            if (!adb.connectTo(Discovery.LOCALHOST, port)) error("This phone refused the connection.")
-            link = Link.SELF
-        } catch (t: Throwable) {
+        val hosts = listOfNotNull(Discovery.LOCALHOST, connect.ownAddress).distinct()
+        var failure: Throwable? = null
+        for (host in hosts) {
+            log("Connecting to this phone at $host:${connect.port}")
+            failure = try {
+                if (adb.connectTo(host, connect.port)) null else IOException("it refused the connection")
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                t
+            }
+            if (failure == null) break
+            log("No connection at $host: ${failure.message}")
+            if (needsPairing(failure)) break
+        }
+        if (failure != null) {
             _state.update { it.copy(phase = Phase.SETUP) }
-            if (t is io.github.muntashirakon.adb.AdbPairingRequiredException || t.message?.contains("pair", true) == true) {
+            if (needsPairing(failure)) {
                 // Paired before, but Android has forgotten it (e.g. "Forget all" in Wireless debugging).
                 SelfPairing.setPaired(getApplication(), false)
                 _state.update { it.copy(selfPaired = false) }
             }
-            throw t
+            throw failure
         }
+        link = Link.SELF
         log("Connected to this phone")
         _state.update { it.copy(phase = Phase.CONNECTED, link = Link.SELF) }
-        readSnapshot()
+        stage(READING_SELF, "Takes a few seconds")
+        try {
+            readSnapshot()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            adb.hangUp()
+            _state.update { it.copy(phase = Phase.SETUP, snapshot = null) }
+            throw t
+        }
     }
+
+    private fun needsPairing(t: Throwable) =
+        t is io.github.muntashirakon.adb.AdbPairingRequiredException || t.message?.contains("pair", true) == true
 
     /** Watches the USB port while the app is on screen. */
     fun startUsb() {
@@ -340,8 +373,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var link = Link.USB
 
-    private suspend fun remoteShell(command: String): String =
-        if (link == Link.USB) usbAdb.shell(command) else adb.shell(command)
+    private suspend fun remoteShell(command: String, timeoutMs: Long? = null): String =
+        if (link == Link.USB) usbAdb.shell(command) else adb.shell(command, timeoutMs)
 
     private val linkConnected: Boolean
         get() = if (link == Link.USB) usbAdb.isConnected else adb.isConnected
@@ -430,7 +463,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() = run("Checking the phone", "Takes a few seconds") { readSnapshot() }
 
     private suspend fun readSnapshot() {
-        var read = Probe.parse(remoteShell(Probe.SCRIPT))
+        var read = Probe.parse(remoteShell(Probe.SCRIPT, PROBE_TIMEOUT_MS))
         if (link == Link.SELF) {
             // On this phone, Android can say exactly what the screen supports.
             localMaxRefresh()?.let { hz -> read = read.copy(settings = read.settings.copy(maxRefreshRate = hz)) }
@@ -451,7 +484,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Reads just the optimization status and stores it. */
     private suspend fun readOptimize(): OptimizeJob? {
-        val job = Probe.parseOptimize(remoteShell(Probe.optimizeScript()))
+        val job = Probe.parseOptimize(remoteShell(Probe.optimizeScript(), PROBE_TIMEOUT_MS))
             ?.copy(readAtMs = System.currentTimeMillis())
         _state.update { s -> s.copy(snapshot = s.snapshot?.copy(optimize = job)) }
         return job
@@ -828,9 +861,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 block()
             } catch (t: Throwable) {
-                Log.w(TAG, "$label failed", t)
-                log("$label failed: ${t.message}")
-                message(Errors.explain(label, t), isError = true)
+                // The stage it got to, e.g. reading the health check after connecting.
+                val stage = _state.value.busy ?: label
+                Log.w(TAG, "$stage failed", t)
+                log("$stage failed: ${t.message}")
+                message(Errors.explain(stage, t), isError = true)
                 if (!linkConnected && _state.value.phase == Phase.CONNECTED) {
                     _state.update { it.copy(phase = Phase.SETUP, snapshot = null) }
                 }
@@ -840,6 +875,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** Moves the busy banner on to the next part of a longer job. */
+    private fun stage(label: String, hint: String? = null) =
+        _state.update { it.copy(busy = label, busyHint = hint) }
 
     private fun message(text: String, isError: Boolean = false) =
         _state.update { it.copy(message = Message(text, isError)) }
@@ -859,6 +898,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TAG = "aTuneup"
+
+        const val CONNECTING_SELF = "Connecting to this phone"
+        private const val CONNECTING_SELF_HINT = "Takes a few seconds"
+        const val READING_SELF = "Checking this phone's health"
+
+        /** The health check answers in a few seconds; this allows for a slow phone or network. */
+        private const val PROBE_TIMEOUT_MS = 45_000L
 
         /** The animation speed aTuneup sets: twice as fast, still smooth. */
         const val FAST = 0.5f

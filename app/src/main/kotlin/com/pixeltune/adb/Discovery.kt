@@ -20,7 +20,9 @@ data class FoundService(
     /** mDNS name, e.g. "adb-1A2B3C4D5E-AbCdEf": the middle part is the phone's serial number. */
     val name: String,
     val host: String,
-    val port: Int
+    val port: Int,
+    /** For this phone's own services: its address on the Wi-Fi, to try if 127.0.0.1 doesn't work. */
+    val ownAddress: String? = null
 ) {
     enum class Kind { PAIRING, CONNECT }
 
@@ -123,8 +125,12 @@ class Discovery(context: Context, private val ownOnly: Boolean = false) {
     private fun publish(info: NsdServiceInfo, addresses: List<InetAddress>) {
         val kind = kindOf(info.serviceType) ?: return
         val own = ownAddresses()
+        var ownAddress: String? = null
         val host = if (ownOnly) {
-            if (addresses.none { it.hostAddress?.substringBefore('%') in own }) return
+            val mine = addresses.filter { it.hostAddress?.substringBefore('%') in own }
+                .sortedBy { if (it is Inet4Address) 0 else 1 }
+            if (mine.isEmpty()) return
+            ownAddress = mine.first().hostAddress?.substringBefore('%')
             LOCALHOST
         } else {
             val address = addresses.filter { it.hostAddress?.substringBefore('%') !in own }
@@ -132,7 +138,7 @@ class Discovery(context: Context, private val ownOnly: Boolean = false) {
                 .firstOrNull() ?: return
             address.hostAddress?.substringBefore('%') ?: return
         }
-        val service = FoundService(kind, info.serviceName, host, info.port)
+        val service = FoundService(kind, info.serviceName, host, info.port, ownAddress)
         _found.update { list ->
             list.filterNot { it.kind == kind && it.name == service.name } + service
         }
