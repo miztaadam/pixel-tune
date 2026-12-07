@@ -3,7 +3,7 @@ package com.pixeltune.tune
 import java.util.Locale
 
 /**
- * Phone makers whose menus or rules differ in ways Pixel Tune has to explain. Everything else is
+ * Phone makers whose menus or rules differ in ways aTuneup has to explain. Everything else is
  * close enough to stock Android to share [OTHER]'s instructions.
  */
 enum class Brand(val label: String) {

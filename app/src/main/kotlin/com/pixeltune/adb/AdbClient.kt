@@ -27,7 +27,7 @@ class AdbClient(
     private val transport: Transport,
     private val privateKey: PrivateKey,
     private val publicKey: RSAPublicKey,
-    private val keyName: String = "Pixel Tune"
+    private val keyName: String = "aTuneup"
 ) {
     /** A raw, ordered byte pipe to the phone's adbd. */
     interface Transport {

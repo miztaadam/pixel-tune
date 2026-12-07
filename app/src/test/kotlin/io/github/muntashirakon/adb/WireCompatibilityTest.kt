@@ -8,7 +8,7 @@ import java.security.interfaces.RSAPublicKey
 import kotlin.random.Random
 
 /**
- * Checks Pixel Tune's own USB wire format against libadb-android, whose code is used with real
+ * Checks aTuneup's own USB wire format against libadb-android, whose code is used with real
  * phones over Wi-Fi: same headers, same key format, same signatures. Lives in libadb's package to
  * reach its internal helpers.
  */
@@ -31,7 +31,7 @@ class WireCompatibilityTest {
     @Test
     fun publicKeyFormatMatches() {
         val pub = keys.public as RSAPublicKey
-        assertArrayEquals(AndroidPubkey.encodeWithName(pub, "Pixel Tune"), AdbWire.encodePublicKey(pub, "Pixel Tune"))
+        assertArrayEquals(AndroidPubkey.encodeWithName(pub, "aTuneup"), AdbWire.encodePublicKey(pub, "aTuneup"))
         // And libadb decodes ours back to the same key.
         val base64 = AdbWire.encodePublicKey(pub, "x").toString(Charsets.UTF_8).substringBefore(' ')
         val decoded = AndroidPubkey.decode(org.bouncycastle.util.encoders.Base64.decode(base64))

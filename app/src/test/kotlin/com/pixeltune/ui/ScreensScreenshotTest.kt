@@ -90,6 +90,11 @@ class ScreensScreenshotTest(private val screen: String) {
                 state = UiState(usb = UsbStatus.READY, usbName = "Pixel 8 Pro", usbMaker = "Google"),
                 onPair = { _, _, _, _ -> }, onConnect = {}, onConnectManual = { _, _ -> }
             )
+            "self" -> SetupContent(
+                state = UiState(target = Target.SELF, self = SelfStatus.READY, selfPaired = false),
+                onPair = { _, _, _, _ -> }, onConnect = {}, onConnectManual = { _, _ -> }, preview = true
+            )
+            "selfplan" -> PlanContent(UiState(phase = Phase.CONNECTED, link = Link.SELF, snapshot = tuned), tuned)
             "plan" -> PlanContent(UiState(phase = Phase.CONNECTED, link = Link.USB, snapshot = snapshot, canRestoreOriginals = true), snapshot)
             "old" -> {
                 val old = Snapshot(
@@ -149,6 +154,6 @@ class ScreensScreenshotTest(private val screen: String) {
     companion object {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun cases(): List<Array<Any>> = listOf("setup", "plan", "running", "done", "old").map { arrayOf<Any>(it) }
+        fun cases(): List<Array<Any>> = listOf("setup", "self", "plan", "selfplan", "running", "done", "old").map { arrayOf<Any>(it) }
     }
 }

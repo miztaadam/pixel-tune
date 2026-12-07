@@ -1,12 +1,12 @@
 package com.pixeltune.tune
 
-/** Everything Pixel Tune reads from the other phone in one pass. */
+/** Everything aTuneup reads from the other phone in one pass. */
 data class Snapshot(
     val device: DeviceInfo,
     val health: Health,
     val settings: TuneSettings,
     val apps: AppCounts = AppCounts(0, 0),
-    /** The last app optimization Pixel Tune started on this phone, or null if none. */
+    /** The last app optimization aTuneup started on this phone, or null if none. */
     val optimize: OptimizeJob? = null
 )
 

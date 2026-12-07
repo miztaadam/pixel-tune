@@ -1,8 +1,9 @@
-# Pixel Tune
+# aTuneup
 
-Speeds up any Android phone from another Android phone. Install it on **your** phone, connect the
-other phone with a USB cable (or over Wi-Fi on Android 11+), and it checks the phone's health and
-applies speed fixes, each one undoable.
+Speeds up an Android phone: someone else's, from yours, or your own. To tune another phone,
+connect it with a USB cable (or over Wi-Fi on Android 11+). To tune your own, aTuneup connects to
+the phone's own Wireless debugging. Either way it checks the phone's health and applies speed
+fixes, each one checked on the phone. (It was called aTuneup; it installs over that.)
 
 Under the hood it is an ADB client: the same thing a computer uses for USB or wireless debugging,
 running on a phone instead.
@@ -11,14 +12,18 @@ running on a phone instead.
 
 Three screens: **connect**, **choose**, **run**.
 
-1. **Connect** the phones (instructions for each brand are on screen).
+1. **Connect.** Pick *Another phone* (USB cable or Wi-Fi) or *This phone*. Instructions for each
+   brand are on screen.
 2. **Choose.** A health check (space, battery and memory rings, temperature, last restart, how
    recent the system update is), a short "how it works", then one switch per change. The
    recommended ones start on; anything already set is marked "Already done".
 3. **Start.** Each change runs in turn and is read back from the phone before the next one
    starts, so a tick means it really took effect:
    - **Faster animations** (0.5×): all three animation scales are read back.
-   - **Always max refresh rate**: the peak and minimum rates are read back.
+   - **Always max refresh rate**: the peak and minimum rates are read back. The top rate is
+     detected per phone from its display modes (`fps=`, `refreshRate=`, `vsync=` or
+     `supportedRefreshRates=[…]` in `dumpsys display`; on this phone, from Android's display API),
+     and the switch and health check show it.
    - **Clear app caches**: free space is measured before and after.
    - **Optimize apps**: Android's overnight app compilation, run now. It runs **on the other
      phone by itself** (a detached script in `/data/local/tmp/pixeltune`), with what to do
@@ -28,6 +33,20 @@ Three screens: **connect**, **choose**, **run**.
 
 A summary follows, with anything only the phone's own menus can do. Original settings are saved
 before the first change, so animations and refresh rate can be put back.
+
+## Tuning this phone
+
+Android only lets the shell user change these settings, so aTuneup connects to the phone's own
+Wireless debugging at 127.0.0.1, the way a computer would. The first time:
+
+1. Turn on Developer options, connect to any Wi-Fi, and turn on Wireless debugging.
+2. Tap **Pair**: aTuneup starts a small background helper and opens Developer options. Tap
+   *Pair device with pairing code* and type the code into aTuneup's notification, without leaving
+   the pairing screen. (Without notifications, use split screen and type it into the app.)
+3. Come back: it connects by itself.
+
+After that, just turn on Wireless debugging and open aTuneup. At the end it turns off only
+**wireless** debugging, leaving USB debugging as it was.
 
 ## Phones and Android versions
 
@@ -59,7 +78,7 @@ then "Always allow" and Allow on the other. Your phone must be the USB host: if 
 "USB controlled by: This device" in your phone's USB notification.
 
 **Wi-Fi (Android 11+):** turn on **Wireless debugging** on the other phone, tap "Pair device with pairing code", and
-enter the code in Pixel Tune. Both phones must be on the same network.
+enter the code in aTuneup. Both phones must be on the same network.
 
 ## Code
 
@@ -83,7 +102,7 @@ enter the code in Pixel Tune. Both phones must be on the same network.
 ```
 
 The tests run the ADB client against a stand-in phone, check its wire format against
-libadb-android, and run the Pixel-side optimize script in a real shell with stubbed commands.
+libadb-android, and run the phone-side optimize script in a real shell with stubbed commands.
 Nothing here has a real phone attached, so connection problems on real hardware show up only there.
 
 ## Releasing

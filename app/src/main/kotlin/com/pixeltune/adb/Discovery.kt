@@ -30,9 +30,12 @@ data class FoundService(
 /**
  * Finds other phones with wireless debugging on, over mDNS. Android advertises
  * `_adb-tls-pairing._tcp` while its "Pair device with pairing code" screen is open and
- * `_adb-tls-connect._tcp` whenever wireless debugging is on. This phone's own services are ignored.
+ * `_adb-tls-connect._tcp` whenever wireless debugging is on.
+ *
+ * Normally this phone's own services are ignored. With [ownOnly], only this phone's own are kept,
+ * reached at 127.0.0.1, for tuning this phone itself.
  */
-class Discovery(context: Context) {
+class Discovery(context: Context, private val ownOnly: Boolean = false) {
     private val nsd = context.applicationContext.getSystemService(NsdManager::class.java)
     private val executor = Executors.newSingleThreadExecutor()
     private val listeners = mutableListOf<NsdManager.DiscoveryListener>()
@@ -120,10 +123,15 @@ class Discovery(context: Context) {
     private fun publish(info: NsdServiceInfo, addresses: List<InetAddress>) {
         val kind = kindOf(info.serviceType) ?: return
         val own = ownAddresses()
-        val address = addresses.filter { it.hostAddress !in own }
-            .sortedBy { if (it is Inet4Address) 0 else 1 }
-            .firstOrNull() ?: return
-        val host = address.hostAddress?.substringBefore('%') ?: return
+        val host = if (ownOnly) {
+            if (addresses.none { it.hostAddress?.substringBefore('%') in own }) return
+            LOCALHOST
+        } else {
+            val address = addresses.filter { it.hostAddress?.substringBefore('%') !in own }
+                .sortedBy { if (it is Inet4Address) 0 else 1 }
+                .firstOrNull() ?: return
+            address.hostAddress?.substringBefore('%') ?: return
+        }
         val service = FoundService(kind, info.serviceName, host, info.port)
         _found.update { list ->
             list.filterNot { it.kind == kind && it.name == service.name } + service
@@ -146,8 +154,10 @@ class Discovery(context: Context) {
             .toSet()
     }.getOrDefault(emptySet())
 
-    private companion object {
-        const val TAG = "PixelTuneDiscovery"
+    companion object {
+        private const val TAG = "aTuneupDiscovery"
+        /** This phone's own adbd, as seen from an app on it. */
+        const val LOCALHOST = "127.0.0.1"
         const val PAIRING_TYPE = "_adb-tls-pairing._tcp"
         const val CONNECT_TYPE = "_adb-tls-connect._tcp"
     }

@@ -41,7 +41,7 @@ class AdbKeys private constructor(val privateKey: PrivateKey, val certificate: C
                 }
             }
             val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-            val name = X500Name("CN=Pixel Tune")
+            val name = X500Name("CN=aTuneup")
             val now = System.currentTimeMillis()
             val holder = JcaX509v3CertificateBuilder(
                 name,

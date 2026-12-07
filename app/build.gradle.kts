@@ -23,8 +23,8 @@ android {
         applicationId = "com.pixeltune"
         minSdk = 30
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
         // Phones are ARM; leaving out x86 halves the size of the bundled TLS library.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

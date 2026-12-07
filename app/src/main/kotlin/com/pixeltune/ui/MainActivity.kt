@@ -49,6 +49,33 @@ class MainActivity : ComponentActivity() {
         if (granted) vm.startDiscovery()
     }
 
+    /** Asked for just before pairing this phone with itself: the code is typed into a notification. */
+    private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        beginSelfPairing()
+    }
+
+    private fun startSelfPairing() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else beginSelfPairing()
+    }
+
+    private fun beginSelfPairing() {
+        val canNotify = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (canNotify) {
+            vm.startSelfPairing()
+            openDeveloperOptions(this)
+        } else {
+            vm.notice(
+                "Without notifications, type the code into aTuneup instead: open Settings and aTuneup side by side " +
+                    "in split screen, then tap Pair device with pairing code."
+            )
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -62,6 +89,7 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     needsNetworkPermission = needsNetworkPermission.value,
                     onAllowNetwork = { requestNetwork.launch(LOCAL_NETWORK) },
+                    onStartSelfPairing = ::startSelfPairing,
                     vm = vm
                 )
             }
@@ -103,6 +131,7 @@ private fun Screen(
     state: UiState,
     needsNetworkPermission: Boolean,
     onAllowNetwork: () -> Unit,
+    onStartSelfPairing: () -> Unit,
     vm: AppViewModel
 ) {
     val snapshot = state.snapshot
@@ -151,7 +180,14 @@ private fun Screen(
                             onConnectUsb = { vm.connectUsb() },
                             needsNetworkPermission = needsNetworkPermission,
                             onAllowNetwork = onAllowNetwork,
-                            onWifiOpened = { if (needsNetworkPermission) onAllowNetwork() }
+                            onWifiOpened = { if (needsNetworkPermission) onAllowNetwork() },
+                            onTarget = { t ->
+                                vm.setTarget(t)
+                                if (t == Target.SELF && needsNetworkPermission) onAllowNetwork()
+                            },
+                            onStartSelfPairing = onStartSelfPairing,
+                            onPairSelf = { vm.pairSelf(it) },
+                            onConnectSelf = vm::connectSelf
                         )
                     }
                 }

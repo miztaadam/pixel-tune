@@ -46,7 +46,7 @@ class UsbAdb(context: Context) {
 
     fun hasPermission(device: UsbDevice) = usb?.hasPermission(device) == true
 
-    /** Shows "Allow Pixel Tune to access …?" on this phone. Returns whether it was allowed. */
+    /** Shows "Allow aTuneup to access …?" on this phone. Returns whether it was allowed. */
     suspend fun requestPermission(device: UsbDevice): Boolean {
         if (hasPermission(device)) return true
         val manager = usb ?: return false

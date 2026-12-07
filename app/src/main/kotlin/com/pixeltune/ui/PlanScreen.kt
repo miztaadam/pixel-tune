@@ -55,9 +55,10 @@ fun PlanContent(
     initialChoice: Set<Change>? = null
 ) {
     val usb = state.link == Link.USB
+    val self = state.link == Link.SELF
     val idle = state.busy == null
     val d = snapshot.device
-    val baseOptions = remember(snapshot, usb) { Plan.options(snapshot, usb) }
+    val baseOptions = remember(snapshot, usb, self) { Plan.options(snapshot, usb, self) }
     var chosen by rememberSaveable(d.serial, stateSaver = ChoiceSaver) {
         mutableStateOf(initialChoice ?: Plan.defaults(baseOptions))
     }
@@ -65,12 +66,20 @@ fun PlanContent(
     val effective = chosen + (if (Change.RESTART in chosen) setOf(Change.TURN_OFF) else emptySet())
 
     Header(
-        d.displayName,
+        if (self) "${d.displayName} (this phone)" else d.displayName,
         Brand.androidName(d.sdk, d.android) + if (d.securityPatch.isNotEmpty()) " · update ${Format.patch(d.securityPatch)}" else "",
         trailing = { TextButton(onClick = onDisconnect, enabled = idle) { Text("Disconnect") } }
     )
     Row(Modifier.entrance().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        StatusLine(Level.GOOD, if (usb) "Connected by USB cable" else "Connected over Wi-Fi", pulse = true)
+        StatusLine(
+            Level.GOOD,
+            when {
+                self -> "Connected to itself over wireless debugging"
+                usb -> "Connected by USB cable"
+                else -> "Connected over Wi-Fi"
+            },
+            pulse = true
+        )
     }
 
     SectionLabel("Health check")
@@ -82,9 +91,12 @@ fun PlanContent(
         val minutes = Plan.attendedMinutes(effective)
         HowStep(1, "Pick what to do below. The recommended changes are already on.")
         HowStep(2, "Tap Start. Each change runs in turn, and is checked on the phone before the next one starts.")
+        val forAbout = "for about $minutes minute${if (minutes > 1) "s" else ""}."
         HowStep(
             3,
-            "Keep the phones ${if (usb) "plugged together" else "connected"} for about $minutes minute${if (minutes > 1) "s" else ""}." +
+            if (self) "Keep aTuneup open $forAbout" +
+                (if (optimizing) " Optimizing then carries on by itself, and it tells you when you can close the app." else "")
+            else "Keep the phones ${if (usb) "plugged together" else "connected"} $forAbout" +
                 if (optimizing) " Optimizing then carries on by itself, and it tells you when you can unplug." else "",
             last = true
         )
@@ -244,6 +256,12 @@ private fun HealthCard(snapshot: Snapshot) {
             HealthLine(heat, "Temperature", Format.thermal(h.thermalStatus) + (h.skinTempC?.let { " · ${"%.0f".format(it)}°C" } ?: ""))
             if ((h.thermalStatus ?: 0) >= 2) Hint("Hot phones slow themselves down. Let it cool before judging the speed.")
         }
+        val hz = snapshot.settings.maxRefreshRate
+        HealthLine(
+            Level.GOOD, "Screen",
+            if (hz > 60.5f) "Up to ${hz.toInt()} Hz" + if (snapshot.settings.alwaysMaxRefresh) ", always" else ""
+            else "60 Hz"
+        )
         val longUp = h.uptimeSeconds > Plan.LONG_UPTIME_SECONDS
         HealthLine(if (longUp) Level.WARN else Level.GOOD, "Last restart", "${Format.duration(h.uptimeSeconds)} ago")
         if (d.buildDateUtc > 0) {

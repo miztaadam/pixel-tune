@@ -3,7 +3,7 @@ package com.pixeltune.tune
 import android.content.Context
 
 /**
- * The other phone's settings as they were before Pixel Tune first changed them, kept per phone
+ * The other phone's settings as they were before aTuneup first changed them, kept per phone
  * (by serial number) so "Put everything back" can restore them on any later visit.
  */
 class Originals(context: Context) {

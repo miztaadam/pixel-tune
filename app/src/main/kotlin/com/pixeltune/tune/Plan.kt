@@ -1,7 +1,7 @@
 package com.pixeltune.tune
 
 /**
- * The list of changes Pixel Tune offers for one phone, and the order they run in. Pure, so what's
+ * The list of changes aTuneup offers for one phone, and the order they run in. Pure, so what's
  * offered and what's switched on by default can be unit tested.
  */
 enum class Change { ANIMATIONS, REFRESH, CACHES, OPTIMIZE, RESTART, TURN_OFF }
@@ -15,7 +15,7 @@ data class Option(
     val timing: String,
     /** Switched on to start with. */
     val recommended: Boolean,
-    /** Already set the way Pixel Tune would set it, so there's nothing to do. */
+    /** Already set the way aTuneup would set it, so there's nothing to do. */
     val alreadyDone: Boolean = false,
     /** Shown but can't be switched, with why (e.g. restarting always turns debugging off). */
     val lockedOn: String? = null
@@ -32,7 +32,8 @@ object Plan {
     /** A phone not restarted in this long is better for a restart. */
     const val LONG_UPTIME_SECONDS = 7 * 86_400L
 
-    fun options(s: Snapshot, usb: Boolean): List<Option> = buildList {
+    /** [self]: tuning the phone the app runs on, over its own wireless debugging. */
+    fun options(s: Snapshot, usb: Boolean, self: Boolean = false): List<Option> = buildList {
         val t = s.settings
         if (Capabilities.animations(s) == Support.Available) {
             val done = (t.animationScale ?: 1f) == 0.5f
@@ -69,7 +70,8 @@ object Plan {
                 Option(
                     Change.OPTIMIZE, "Optimize apps",
                     "Does the tune-up Android saves for overnight charging, so apps open faster. " +
-                        "Runs on the phone by itself: you can unplug once it has started.",
+                        if (self) "Runs by itself: you can close aTuneup once it has started."
+                        else "Runs on the phone by itself: you can unplug once it has started.",
                     "${estimate.text} on the phone", recommended = true
                 )
             )
@@ -77,16 +79,17 @@ object Plan {
         add(
             Option(
                 Change.RESTART, "Restart at the end",
-                if (h.uptimeSeconds > LONG_UPTIME_SECONDS) "It hasn't restarted in ${days(h.uptimeSeconds)}. " +
+                (if (h.uptimeSeconds > LONG_UPTIME_SECONDS) "It hasn't restarted in ${days(h.uptimeSeconds)}. " +
                     "A restart clears out apps stuck in the background."
-                else "Clears out apps stuck in the background.",
+                else "Clears out apps stuck in the background.") +
+                    if (self) " aTuneup closes as it restarts." else "",
                 "About a minute", recommended = h.uptimeSeconds > LONG_UPTIME_SECONDS
             )
         )
         add(
             Option(
                 Change.TURN_OFF, "Turn off ${if (usb) "USB" else "wireless"} debugging",
-                "Leaves the phone as it was found. The changes stay.",
+                if (self) "It's only needed while tuning. The changes stay." else "Leaves the phone as it was found. The changes stay.",
                 "Instant", recommended = true
             )
         )
@@ -117,12 +120,16 @@ object Plan {
         else -> Afterwards.NOTHING
     }
 
-    fun stepTitle(kind: StepKind, s: Snapshot, chosen: Set<Change>): String = when (kind) {
+    fun stepTitle(kind: StepKind, s: Snapshot, chosen: Set<Change>, self: Boolean = false): String = when (kind) {
         StepKind.ANIMATIONS -> "Faster animations"
         StepKind.REFRESH -> "Always ${s.settings.maxRefreshRate.toInt()} Hz"
         StepKind.CACHES -> "Clear app caches"
         StepKind.OPTIMIZE -> "Optimize apps"
-        StepKind.FINISH -> if (Change.RESTART in chosen) "Restart the phone" else "Turn off debugging"
+        StepKind.FINISH -> when {
+            Change.RESTART in chosen -> "Restart the phone"
+            self -> "Turn off wireless debugging"
+            else -> "Turn off debugging"
+        }
     }
 
     /** Things only the phone's own menus can do, or that it doesn't need. */

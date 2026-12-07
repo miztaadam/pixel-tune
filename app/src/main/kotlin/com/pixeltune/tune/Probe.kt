@@ -42,7 +42,7 @@ object Probe {
         "settings get system min_refresh_rate",
         "echo '##fps'",
         // grep keeps this small where it exists; older phones send the whole dump.
-        "if command -v grep >/dev/null; then dumpsys display | grep -iE 'fps|refreshrate'; else dumpsys display; fi",
+        "if command -v grep >/dev/null; then dumpsys display | grep -iE 'fps|refreshrate|vsync'; else dumpsys display; fi",
         "echo '##apps'",
         "pm list packages -3"
     ).joinToString("; ") + "; " + optimizeScript()
@@ -135,7 +135,7 @@ object Probe {
             deviceNow = s["now"].orEmpty().firstOrNull()?.trim()?.toLongOrNull() ?: startedAt,
             afterwards = when (s["after"].orEmpty().firstOrNull()?.trim()) {
                 "restart" -> Afterwards.RESTART
-                "off" -> Afterwards.TURN_OFF
+                "off", "wifioff" -> Afterwards.TURN_OFF
                 else -> Afterwards.NOTHING
             }
         )
@@ -190,12 +190,20 @@ object Probe {
     internal fun settingFloat(value: String?): Float? =
         value?.trim()?.takeUnless { it.isEmpty() || it == "null" }?.toFloatOrNull()
 
-    /** Highest rate the display reports, from `fps=120.0` or `refreshRate=120.0` anywhere in the dump. */
-    internal fun maxFps(lines: List<String>): Float =
-        lines.flatMap { line ->
-            Regex("(?:fps|refreshRate)[=:]\\s*([0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
-                .findAll(line).mapNotNull { it.groupValues[1].toFloatOrNull() }.toList()
+    /**
+     * Highest rate the screen supports, from its list of display modes. Android prints them as
+     * `fps=120.0` (in each mode), `refreshRate=120.0`, `vsync=120.0`, or lists like
+     * `supportedRefreshRates=[60.0, 120.0]`, depending on version and maker. Rates outside
+     * 30–240 Hz are noise from other parts of the dump.
+     */
+    internal fun maxFps(lines: List<String>): Float {
+        val single = Regex("(?:fps|refreshRate|vsync)[=:]\\s*([0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
+        val list = Regex("(?:supported|alternative)RefreshRates[=:]\\s*\\[([0-9.,\\s]+)]", RegexOption.IGNORE_CASE)
+        return lines.flatMap { line ->
+            single.findAll(line).mapNotNull { it.groupValues[1].toFloatOrNull() }.toList() +
+                list.findAll(line).flatMap { m -> m.groupValues[1].split(',').mapNotNull { it.trim().toFloatOrNull() } }.toList()
         }.filter { it in 30f..240f }.maxOrNull() ?: 60f
+    }
 
     internal fun meminfoKb(lines: List<String>, key: String): Long =
         lines.firstOrNull { it.startsWith("$key:") }

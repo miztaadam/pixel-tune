@@ -131,4 +131,16 @@ class OptimizeJobTest {
         Thread.sleep(300)
         assertTrue(calls.readText().contains("settings put global adb_enabled 0"))
     }
+
+    @Test
+    fun selfTuneOnlyTurnsOffWirelessDebuggingAfterwards() {
+        cmdStub("Success", seconds = 1)
+        sh(Fixes.startOptimize(work, Afterwards.TURN_OFF, pauseSeconds = 0, wirelessOnly = true))
+        assertEquals(Afterwards.TURN_OFF, waitFor(OptimizeJob.State.RUNNING).afterwards)
+        waitFor(OptimizeJob.State.FINISHED)
+        Thread.sleep(300)
+        val log = calls.readText()
+        assertTrue(log, log.contains("settings put global adb_wifi_enabled 0"))
+        assertFalse(log, log.contains("adb_enabled 0"))
+    }
 }

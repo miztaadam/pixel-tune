@@ -47,14 +47,14 @@ fun AppsbyAdamSignoff(modifier: Modifier = Modifier) {
     val version = remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
     }
-    val status = if (version.isNullOrBlank()) "[ ok ] pixel-tune" else "[ ok ] pixel-tune v$version"
+    val status = if (version.isNullOrBlank()) "[ ok ] atuneup" else "[ ok ] atuneup v$version"
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 28.dp, bottom = 12.dp)
             .clearAndSetSemantics {
-                contentDescription = "Made by AppsbyAdam. Pixel Tune" + (version?.let { " version $it" } ?: "")
+                contentDescription = "Made by AppsbyAdam. aTuneup" + (version?.let { " version $it" } ?: "")
             },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

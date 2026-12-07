@@ -96,6 +96,7 @@ fun RunContent(run: RunState, onStop: () -> Unit = {}) {
                         run.stopping && optimizing -> "Leaving it to the phone…"
                         run.stopping -> "Stopping after this step"
                         optimizing -> "Running on the phone"
+                        run.self -> "Keep aTuneup open"
                         else -> "Keep the phones ${if (run.usb) "plugged in" else "connected"}"
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -115,7 +116,8 @@ fun RunContent(run: RunState, onStop: () -> Unit = {}) {
     Reveal(optimizing && !run.stopping) {
         Column {
             OkToLeave(
-                "You can ${if (run.usb) "unplug" else "disconnect"} now if you like. Optimizing carries on on the phone by itself" +
+                (if (run.self) "You can close aTuneup now if you like. Optimizing carries on by itself"
+                else "You can ${if (run.usb) "unplug" else "disconnect"} now if you like. Optimizing carries on on the phone by itself") +
                     when (run.optimize?.afterwards) {
                         Afterwards.RESTART -> ", then it restarts and turns off debugging."
                         Afterwards.TURN_OFF -> ", then it turns off debugging."
@@ -124,7 +126,7 @@ fun RunContent(run: RunState, onStop: () -> Unit = {}) {
                 Modifier.entrance()
             )
             Spacer(Modifier.height(12.dp))
-            SecondaryButton("Leave it to the phone", onStop, modifier = Modifier.fillMaxWidth())
+            SecondaryButton(if (run.self) "Let it finish by itself" else "Leave it to the phone", onStop, modifier = Modifier.fillMaxWidth())
         }
     }
     Reveal(!optimizing && !run.stopping && run.current != null) {
@@ -182,7 +184,12 @@ fun DoneContent(run: RunState, tips: List<ManualTip>, onNext: () -> Unit = {}) {
 
     if (!run.connected) {
         OkToLeave(
-            (if (run.usb) "You can unplug the cable now." else "The phones are disconnected.") +
+            (when {
+                run.self && handedOff -> "You can close aTuneup."
+                run.self -> "Wireless debugging is off."
+                run.usb -> "You can unplug the cable now."
+                else -> "The phones are disconnected."
+            }) +
                 if (handedOff) " The phone finishes optimizing by itself" + when {
                     Change.RESTART in run.chosen -> ", then restarts."
                     Change.TURN_OFF in run.chosen -> ", then turns off debugging."
@@ -214,10 +221,14 @@ fun DoneContent(run: RunState, tips: List<ManualTip>, onNext: () -> Unit = {}) {
     Spacer(Modifier.height(4.dp))
     Column(Modifier.entrance()) {
         PrimaryButton(
-            if (run.connected) "Disconnect" else "Tune another phone",
+            when {
+                run.connected -> "Disconnect"
+                run.self -> "Done"
+                else -> "Tune another phone"
+            },
             onNext,
             big = true,
-            sub = if (run.connected) "Debugging stays on, as you chose" else null
+            sub = if (run.connected) "${if (run.self || !run.usb) "Wireless" else "USB"} debugging stays on, as you chose" else null
         )
     }
 }

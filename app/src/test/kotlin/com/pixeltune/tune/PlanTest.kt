@@ -108,4 +108,25 @@ class PlanTest {
         assertEquals(Fixes.RESTART, Fixes.finish(restart = true))
         assertEquals(Fixes.TURN_OFF_DEBUGGING, Fixes.finish(restart = false))
     }
+
+    @Test
+    fun selfTuneTurnsOffOnlyWirelessDebugging() {
+        assertEquals(Fixes.TURN_OFF_WIRELESS, Fixes.finish(restart = false, wirelessOnly = true))
+        val restart = Fixes.finish(restart = true, wirelessOnly = true)
+        assertTrue(restart.contains("reboot"))
+        assertFalse(restart.contains("adb_enabled"))
+        assertTrue(Fixes.startOptimize(afterwards = Afterwards.TURN_OFF, wirelessOnly = true).contains("echo wifioff >"))
+        assertEquals("Turn off wireless debugging", Plan.stepTitle(StepKind.FINISH, phone(), setOf(Change.TURN_OFF), self = true))
+        assertTrue(phone().option(Change.RESTART)!!.body.isNotEmpty())
+        assertTrue(Plan.options(phone(), usb = false, self = true).first { it.change == Change.OPTIMIZE }.body.contains("close aTuneup"))
+    }
+
+    @Test
+    fun findsTheFastestScreenModeWhicheverWayItsPrinted() {
+        assertEquals(120f, Probe.maxFps(listOf("DisplayModeRecord{mMode={id=1, width=1080, height=2400, fps=60.0}", "{id=2, fps=120.00001}")), 0.01f)
+        assertEquals(144f, Probe.maxFps(listOf("  supportedRefreshRates=[60.0, 90.0, 144.0]")), 0.01f)
+        assertEquals(90f, Probe.maxFps(listOf("mActiveSfDisplayMode=DisplayMode{id=0, vsync=90.0}")), 0.01f)
+        // Nothing usable: assume an ordinary 60 Hz screen.
+        assertEquals(60f, Probe.maxFps(listOf("appVsyncOffsetNanos=1000000", "fps=1000")), 0.01f)
+    }
 }

@@ -9,6 +9,8 @@ import com.pixeltune.adb.Discovery
 import com.pixeltune.adb.FoundService
 import com.pixeltune.adb.RemoteAdb
 import com.pixeltune.adb.UsbAdb
+import com.pixeltune.self.SelfPairService
+import com.pixeltune.self.SelfPairing
 import com.pixeltune.tune.Afterwards
 import com.pixeltune.tune.Brand
 import com.pixeltune.tune.Change
@@ -59,6 +61,8 @@ data class RunState(
     val chosen: Set<Change>,
     val deviceName: String,
     val usb: Boolean,
+    /** Tuning this phone itself. */
+    val self: Boolean = false,
     /** How long optimizing should take, when it's one of the steps. */
     val estimate: Estimates.Minutes? = null,
     val optimize: OptimizeJob? = null,
@@ -73,8 +77,21 @@ data class RunState(
     val current: RunStep? get() = steps.firstOrNull { it.status == StepStatus.RUNNING }
 }
 
-/** How this phone reaches the one being tuned. */
-enum class Link { USB, WIFI }
+/** How this phone reaches the one being tuned. [SELF]: it's tuning itself, over its own wireless debugging. */
+enum class Link { USB, WIFI, SELF }
+
+/** Which phone is being tuned: someone else's, or this one. */
+enum class Target { OTHER, SELF }
+
+/** This phone's own wireless debugging, for a self tune-up. */
+enum class SelfStatus {
+    /** Wireless debugging is off (or there's no Wi-Fi). */
+    OFF,
+    /** The "Pair device with pairing code" pop-up is open. */
+    PAIRING,
+    /** Wireless debugging is on and ready to connect. */
+    READY
+}
 
 /** What's on the end of the USB cable, as far as this phone can tell. */
 enum class UsbStatus {
@@ -91,6 +108,12 @@ data class Message(val text: String, val isError: Boolean = false)
 
 data class UiState(
     val phase: Phase = Phase.SETUP,
+    val target: Target = Target.OTHER,
+    val self: SelfStatus = SelfStatus.OFF,
+    /** The pairing pop-up's port, while it's open. */
+    val selfPairingPort: Int? = null,
+    /** Whether this phone has paired with itself before. */
+    val selfPaired: Boolean = false,
     val link: Link = Link.USB,
     val usb: UsbStatus = UsbStatus.NOTHING,
     /** The plugged-in phone's name, e.g. "Pixel 8 Pro". */
@@ -119,16 +142,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** USB devices the user finished with while still plugged in: no auto-reconnect until unplugged. */
     private val skipUsb = mutableSetOf<String>()
     private val discovery = Discovery(app)
+    private val selfDiscovery = Discovery(app, ownOnly = true)
     private val originals = Originals(app)
     private val prefs = app.getSharedPreferences("devices", Context.MODE_PRIVATE)
 
-    private val _state = MutableStateFlow(UiState(paired = loadPaired()))
+    private val _state = MutableStateFlow(UiState(paired = loadPaired(), selfPaired = SelfPairing.isPaired(app)))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     /** Serials the user disconnected from this visit, so auto-connect doesn't reconnect at once. */
     private val skipAutoConnect = mutableSetOf<String>()
 
+    /** Set once the user leaves a self tune-up, so it doesn't reconnect straight away. */
+    private var skipSelf = false
+
     init {
+        viewModelScope.launch {
+            selfDiscovery.found.collect { found ->
+                val pairing = found.firstOrNull { it.kind == FoundService.Kind.PAIRING }
+                val connect = found.firstOrNull { it.kind == FoundService.Kind.CONNECT }
+                _state.update {
+                    it.copy(
+                        self = when {
+                            pairing != null -> SelfStatus.PAIRING
+                            connect != null -> SelfStatus.READY
+                            else -> SelfStatus.OFF
+                        },
+                        selfPairingPort = pairing?.port
+                    )
+                }
+                if (connect == null) skipSelf = false
+                autoConnectSelf(connect)
+            }
+        }
         viewModelScope.launch {
             discovery.found.collect { found ->
                 _state.update { it.copy(found = found) }
@@ -137,8 +182,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun startDiscovery() = discovery.start()
-    fun stopDiscovery() = discovery.stop()
+    fun startDiscovery() {
+        discovery.start()
+        selfDiscovery.start()
+        // The pairing notification may have paired while the app was away.
+        val paired = SelfPairing.isPaired(getApplication())
+        _state.update { it.copy(selfPaired = paired) }
+        if (paired) autoConnectSelf(selfDiscovery.found.value.firstOrNull { it.kind == FoundService.Kind.CONNECT })
+    }
+
+    fun stopDiscovery() {
+        discovery.stop()
+        selfDiscovery.stop()
+    }
+
+    fun setTarget(target: Target) {
+        _state.update { it.copy(target = target, message = null) }
+        if (target == Target.SELF) {
+            autoConnectSelf(selfDiscovery.found.value.firstOrNull { it.kind == FoundService.Kind.CONNECT })
+        }
+    }
+
+    // ---- Tuning this phone ----
+
+    /** Starts the background helper that takes the pairing code in a notification. */
+    fun startSelfPairing() {
+        SelfPairService.start(getApplication())
+    }
+
+    /** The in-app way: the code typed here, with Settings open beside it in split screen. */
+    fun pairSelf(code: String) = run("Pairing", "Takes a few seconds") {
+        val port = _state.value.selfPairingPort ?: error("The pairing pop-up closed. Open it again.")
+        adb.pairWith(Discovery.LOCALHOST, port, code)
+        SelfPairing.setPaired(getApplication(), true)
+        _state.update { it.copy(selfPaired = true) }
+        log("Paired with this phone")
+        SelfPairService.stop(getApplication())
+        val connect = withTimeoutOrNull(10_000) {
+            var match: FoundService? = null
+            while (match == null) {
+                match = selfDiscovery.found.value.firstOrNull { it.kind == FoundService.Kind.CONNECT }
+                if (match == null) delay(300)
+            }
+            match
+        }
+        if (connect != null) connectSelfNow(connect.port)
+        else message("Paired. Close the pairing pop-up; this phone connects by itself.")
+    }
+
+    /** Connects to this phone now, e.g. after disconnecting from it. */
+    fun connectSelf() {
+        val connect = selfDiscovery.found.value.firstOrNull { it.kind == FoundService.Kind.CONNECT } ?: return
+        run("Connecting to this phone", "Takes a few seconds") { connectSelfNow(connect.port) }
+    }
+
+    private fun autoConnectSelf(connect: FoundService?) {
+        val s = _state.value
+        if (connect == null || s.target != Target.SELF || !s.selfPaired || skipSelf) return
+        if (s.phase != Phase.SETUP || s.busy != null) return
+        run("Connecting to this phone", "Takes a few seconds") { connectSelfNow(connect.port) }
+    }
+
+    private suspend fun connectSelfNow(port: Int) {
+        skipSelf = true
+        _state.update { it.copy(phase = Phase.CONNECTING) }
+        try {
+            if (!adb.connectTo(Discovery.LOCALHOST, port)) error("This phone refused the connection.")
+            link = Link.SELF
+        } catch (t: Throwable) {
+            _state.update { it.copy(phase = Phase.SETUP) }
+            if (t is io.github.muntashirakon.adb.AdbPairingRequiredException || t.message?.contains("pair", true) == true) {
+                // Paired before, but Android has forgotten it (e.g. "Forget all" in Wireless debugging).
+                SelfPairing.setPaired(getApplication(), false)
+                _state.update { it.copy(selfPaired = false) }
+            }
+            throw t
+        }
+        log("Connected to this phone")
+        _state.update { it.copy(phase = Phase.CONNECTED, link = Link.SELF) }
+        readSnapshot()
+    }
 
     /** Watches the USB port while the app is on screen. */
     fun startUsb() {
@@ -170,7 +293,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(usb = UsbStatus.READY, usbName = phone.productName ?: "The phone", usbMaker = phone.manufacturerName)
             }
         }
-        if (s.busy == null && phone.deviceName !in skipUsb) connectUsb()
+        if (s.busy == null && s.target == Target.OTHER && phone.deviceName !in skipUsb) connectUsb()
     }
 
     fun connectUsb() = run("Connecting over USB", "Takes a few seconds") {
@@ -232,6 +355,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
+    /** A note from outside the view model, e.g. about a permission. */
+    fun notice(text: String) = message(text)
+
     // ---- Pairing and connecting ----
 
     fun pair(host: String, port: Int, code: String, serial: String?) = run("Pairing", "Takes a few seconds") {
@@ -280,7 +406,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun autoConnect(found: List<FoundService>) {
         val s = _state.value
-        if (s.phase != Phase.SETUP || s.busy != null || s.usb != UsbStatus.NOTHING) return
+        if (s.phase != Phase.SETUP || s.busy != null || s.usb != UsbStatus.NOTHING || s.target != Target.OTHER) return
         val target = found.firstOrNull {
             it.kind == FoundService.Kind.CONNECT && it.serial != null &&
                 it.serial in s.paired && it.serial !in skipAutoConnect
@@ -304,13 +430,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() = run("Checking the phone", "Takes a few seconds") { readSnapshot() }
 
     private suspend fun readSnapshot() {
-        val read = Probe.parse(remoteShell(Probe.SCRIPT))
+        var read = Probe.parse(remoteShell(Probe.SCRIPT))
+        if (link == Link.SELF) {
+            // On this phone, Android can say exactly what the screen supports.
+            localMaxRefresh()?.let { hz -> read = read.copy(settings = read.settings.copy(maxRefreshRate = hz)) }
+        }
         val snapshot = read.copy(optimize = read.optimize?.copy(readAtMs = System.currentTimeMillis()))
         _state.update {
             it.copy(snapshot = snapshot, canRestoreOriginals = originals.has(snapshot.device.serial))
         }
         if (snapshot.optimize?.state == OptimizeJob.State.RUNNING) watchOptimize()
     }
+
+    /** The fastest refresh rate this phone's own screen offers, from its display modes. */
+    private fun localMaxRefresh(): Float? = runCatching {
+        val display = getApplication<Application>().getSystemService(android.hardware.display.DisplayManager::class.java)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        display.supportedModes.maxOf { it.refreshRate }.takeIf { it in 30f..240f }
+    }.getOrNull()
 
     /** Reads just the optimization status and stores it. */
     private suspend fun readOptimize(): OptimizeJob? {
@@ -411,10 +548,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 phase = Phase.RUNNING,
                 message = null,
                 run = RunState(
-                    steps = kinds.map { k -> RunStep(k, Plan.stepTitle(k, snapshot, chosen)) },
+                    steps = kinds.map { k -> RunStep(k, Plan.stepTitle(k, snapshot, chosen, self = link == Link.SELF)) },
                     chosen = chosen,
                     deviceName = snapshot.device.displayName,
                     usb = link == Link.USB,
+                    self = link == Link.SELF,
                     estimate = if (StepKind.OPTIMIZE in kinds) Plan.estimate(snapshot) else null,
                     startedAtMs = System.currentTimeMillis()
                 )
@@ -505,9 +643,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val afterwards = Plan.afterwards(chosen)
         var job = if (snapshot.optimize?.state == OptimizeJob.State.RUNNING) {
             // Already running from an earlier visit: just tell it what to do when it's done.
-            if (shell(Fixes.whenOptimizeDone(afterwards)).contains("already")) readOptimize() else snapshot.optimize
+            if (shell(Fixes.whenOptimizeDone(afterwards, wirelessOnly = link == Link.SELF)).contains("already")) readOptimize() else snapshot.optimize
         } else {
-            val out = shell(Fixes.startOptimize(afterwards = afterwards))
+            val out = shell(Fixes.startOptimize(afterwards = afterwards, wirelessOnly = link == Link.SELF))
             if (!out.contains("launched")) error("The phone didn't start it: ${out.trim().take(200)}")
             withTimeoutOrNull(10_000) {
                 var started: OptimizeJob? = null
@@ -572,9 +710,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * [phoneIsDoingIt], the phone does it itself after optimizing, and this only watches.
      */
     private suspend fun finishUp(restart: Boolean, phoneIsDoingIt: Boolean): Outcome {
+        val self = link == Link.SELF
         if (!phoneIsDoingIt) {
             log(if (restart) "Restarting" else "Turning off debugging")
-            lastWords(Fixes.finish(restart))
+            if (self && restart) {
+                // This app goes down with the restart, so say so first.
+                setStep(StepKind.FINISH, StepStatus.DONE, "Restarting now. aTuneup closes with it; the changes stay.")
+            }
+            lastWords(Fixes.finish(restart, wirelessOnly = self))
         }
         // The phone stops answering once debugging is off: that's the confirmation.
         val closed = withTimeoutOrNull(if (phoneIsDoingIt) 30_000 else 10_000) {
@@ -583,14 +726,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } ?: false
         if (!closed && phoneIsDoingIt) {
             // It didn't do it by itself in time: do it now.
-            lastWords(Fixes.finish(restart))
+            lastWords(Fixes.finish(restart, wirelessOnly = self))
             if (stillAnswers()) return notClosed()
         } else if (!closed) return notClosed()
         runCatching { hangUpLink() }
         return Outcome(
             StepStatus.DONE,
-            if (restart) "Checked: it's restarting now (about a minute), with debugging off."
-            else "Checked: debugging is off, and the phone has let go of the connection."
+            when {
+                restart -> "Checked: it's restarting now (about a minute), with debugging off."
+                self -> "Checked: wireless debugging is off."
+                else -> "Checked: debugging is off, and the phone has let go of the connection."
+            }
         )
     }
 
@@ -635,6 +781,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun endRun(stillConnected: Boolean) {
+        if (link == Link.SELF) skipSelf = true
         if (!stillConnected) {
             _state.value.snapshot?.device?.serial?.let { skipAutoConnect += it }
             runCatching { hangUpLink() }
@@ -659,6 +806,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Hangs up and goes back to the start without reconnecting by itself. */
     private suspend fun leave() {
         _state.value.snapshot?.device?.serial?.let { skipAutoConnect += it }
+        if (link == Link.SELF) skipSelf = true
         watcher?.cancel()
         hangUpLink()
         _state.update {
@@ -710,9 +858,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
-        private const val TAG = "PixelTune"
+        private const val TAG = "aTuneup"
 
-        /** The animation speed Pixel Tune sets: twice as fast, still smooth. */
+        /** The animation speed aTuneup sets: twice as fast, still smooth. */
         const val FAST = 0.5f
     }
 }

@@ -36,6 +36,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.rotate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.text.input.KeyboardType
@@ -65,13 +72,65 @@ fun SetupContent(
     onConnectUsb: () -> Unit = {},
     needsNetworkPermission: Boolean = false,
     onAllowNetwork: () -> Unit = {},
-    onWifiOpened: () -> Unit = {}
+    onWifiOpened: () -> Unit = {},
+    onTarget: (Target) -> Unit = {},
+    onStartSelfPairing: () -> Unit = {},
+    onPairSelf: (String) -> Unit = {},
+    onConnectSelf: () -> Unit = {},
+    preview: Boolean = false
 ) {
     var pairTarget by remember { mutableStateOf<FoundPhone?>(null) }
     val idle = state.busy == null
 
-    Header("Pixel Tune", "Speed up any Android phone from yours")
+    Header("aTuneup", "Speed up an Android phone: someone else's, or this one")
+    TargetSwitch(state.target) { onTarget(it) }
 
+    val reduced = LocalReducedMotion.current
+    AnimatedContent(
+        targetState = state.target,
+        transitionSpec = {
+            val dir = if (targetState == Target.SELF) 1 else -1
+            if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+            else (fadeIn(tween(260, delayMillis = 60)) + slideInHorizontally(Motion.sheet(reduced)) { dir * it / 8 }) togetherWith
+                (fadeOut(tween(140)) + slideOutHorizontally(Motion.sheet(reduced)) { -dir * it / 8 })
+        },
+        label = "target"
+    ) { target ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (target == Target.SELF) {
+                if (needsNetworkPermission) NetworkPermissionCard(onAllowNetwork)
+                SelfCard(state, onStartSelfPairing, onPairSelf, onConnectSelf, preview)
+            } else {
+                OtherPhone(state, idle, onConnectUsb, needsNetworkPermission, onAllowNetwork, onWifiOpened, onConnect, onPair, onConnectManual) { pairTarget = it }
+            }
+        }
+    }
+
+    pairTarget?.let { phone ->
+        PairDialog(
+            host = phone.host,
+            onDismiss = { pairTarget = null },
+            onPair = { code ->
+                pairTarget = null
+                onPair(phone.host, phone.pairing!!.port, code, phone.serial)
+            }
+        )
+    }
+}
+
+@Composable
+private fun OtherPhone(
+    state: UiState,
+    idle: Boolean,
+    onConnectUsb: () -> Unit,
+    needsNetworkPermission: Boolean,
+    onAllowNetwork: () -> Unit,
+    onWifiOpened: () -> Unit,
+    onConnect: (FoundService) -> Unit,
+    onPair: (host: String, port: Int, code: String, serial: String?) -> Unit,
+    onConnectManual: (host: String, port: Int) -> Unit,
+    onPairTarget: (FoundPhone) -> Unit
+) {
     UsbCard(state, idle, onConnectUsb)
 
     var wifiOpen by rememberSaveable { mutableStateOf(false) }
@@ -90,19 +149,8 @@ fun SetupContent(
     }
     Reveal(wifiOpen) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            WifiSetup(state, idle, needsNetworkPermission, onAllowNetwork, onConnect, onPair, onConnectManual) { pairTarget = it }
+            WifiSetup(state, idle, needsNetworkPermission, onAllowNetwork, onConnect, onPair, onConnectManual, onPairTarget)
         }
-    }
-
-    pairTarget?.let { phone ->
-        PairDialog(
-            host = phone.host,
-            onDismiss = { pairTarget = null },
-            onPair = { code ->
-                pairTarget = null
-                onPair(phone.host, phone.pairing!!.port, code, phone.serial)
-            }
-        )
     }
 }
 
@@ -184,7 +232,7 @@ private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
         Step(1, "On that phone: ${brand.buildNumberSteps}, until it says you're a developer. It may ask for the PIN.")
         Step(2, "Then open ${brand.developerOptionsSteps} and turn on USB debugging." + (brand.extraSwitch?.let { " $it" } ?: ""))
         Step(3, "Connect the phones with a cable that carries data: USB-C to USB-C, or USB-C to micro-USB for older phones. Most phone cables do.")
-        Step(4, "On your phone, tap OK when asked to let Pixel Tune use the USB device.")
+        Step(4, "On your phone, tap OK when asked to let aTuneup use the USB device.")
         Step(5, "On that phone, tick \"Always allow from this computer\" and tap Allow (phones older than Android 4.2 don't ask). The health check then appears here.", last = true)
 
         var help by rememberSaveable { mutableStateOf(false) }
@@ -233,18 +281,7 @@ private fun WifiSetup(
     onPairTarget: (FoundPhone) -> Unit
 ) {
     val phones = groupPhones(state.found)
-    if (needsNetworkPermission) {
-        MidnightCard {
-            Text("Allow access to your Wi-Fi network", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Pixel Tune needs it to find and talk to the phone. It doesn't connect to anything else.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(14.dp))
-            PrimaryButton("Allow", onAllowNetwork)
-        }
-    }
+    if (needsNetworkPermission) NetworkPermissionCard(onAllowNetwork)
     val anyPaired = state.paired.isNotEmpty()
     MidnightCard {
         Text(if (anyPaired) "Connect again" else "Get the phone ready", style = MaterialTheme.typography.titleMedium)
@@ -327,6 +364,20 @@ private fun WifiSetup(
 
     ManualEntry(enabled = idle, onPair = onPair, onConnect = onConnectManual)
 
+}
+
+@Composable
+private fun NetworkPermissionCard(onAllow: () -> Unit) {
+    MidnightCard {
+        Text("Allow access to your Wi-Fi network", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "aTuneup needs it to find wireless debugging. It doesn't connect to anything else.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton("Allow", onAllow)
+    }
 }
 
 /** An expand arrow that turns smoothly as its section opens. */

@@ -49,10 +49,14 @@ object Errors {
     fun explain(action: String, t: Throwable): String {
         val text = (t.message ?: t.javaClass.simpleName)
         if (t is AppViewModel.BlockedByPhone) return t.brand.blockedFix
+        if (action.contains("this phone")) {
+            return "Couldn't connect to this phone's Wireless debugging ($text). Check it's still on: it turns " +
+                "itself off when the Wi-Fi changes. Then tap Connect."
+        }
         if (action.contains("USB")) {
             return when {
                 t is AppViewModel.UsbPermissionDenied ->
-                    "Pixel Tune needs your OK to use the cable. Tap Connect and choose OK, or unplug and plug in again."
+                    "aTuneup needs your OK to use the cable. Tap Connect and choose OK, or unplug and plug in again."
                 t is kotlinx.coroutines.TimeoutCancellationException ->
                     "Nobody tapped Allow on the other phone in time. Unlock it, then tap Connect and watch for the \"Allow USB debugging?\" message."
                 else -> "Couldn't connect over the cable ($text). Unplug it, plug it back in, and tap Connect."

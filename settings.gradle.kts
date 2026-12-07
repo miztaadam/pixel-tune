@@ -24,5 +24,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PixelTune"
+rootProject.name = "aTuneup"
 include(":app")

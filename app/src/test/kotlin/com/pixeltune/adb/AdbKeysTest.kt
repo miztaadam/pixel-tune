@@ -20,7 +20,7 @@ class AdbKeysTest {
         val context = RuntimeEnvironment.getApplication()
         val first = AdbKeys.loadOrCreate(context)
         val cert = first.certificate as X509Certificate
-        assertEquals("CN=Pixel Tune", cert.subjectX500Principal.name)
+        assertEquals("CN=aTuneup", cert.subjectX500Principal.name)
         cert.checkValidity()
 
         // The private key signs what the certificate's public key verifies.

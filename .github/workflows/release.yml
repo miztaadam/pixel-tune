@@ -69,22 +69,22 @@ jobs:
           "$apksigner" verify "$apk"
           echo "CERT_SHA256=$("$apksigner" verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)" >> "$GITHUB_ENV"
           mkdir -p dist
-          cp "$apk" "dist/PixelTune-$VERSION.apk"
-          echo "APK_SHA256=$(sha256sum "dist/PixelTune-$VERSION.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          cp "$apk" "dist/aTuneup-$VERSION.apk"
+          echo "APK_SHA256=$(sha256sum "dist/aTuneup-$VERSION.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<NOTES
-          Download \`PixelTune-$VERSION.apk\` on your phone (not his), open it and allow installing from that app.
+          Download \`aTuneup-$VERSION.apk\` on your phone, open it and allow installing from that app.
           It installs over earlier versions, keeping the phones it has connected to.
 
           SHA-256: \`$APK_SHA256\`
           Signing certificate SHA-256: \`$CERT_SHA256\`
           NOTES
-          gh release create "$GITHUB_REF_NAME" "dist/PixelTune-$VERSION.apk" \
-            --title "Pixel Tune $VERSION" \
+          gh release create "$GITHUB_REF_NAME" "dist/aTuneup-$VERSION.apk" \
+            --title "aTuneup $VERSION" \
             --notes-file notes.md \
             --generate-notes \
             --verify-tag

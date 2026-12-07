@@ -26,7 +26,7 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
 
     override fun getPrivateKey(): PrivateKey = keys.privateKey
     override fun getCertificate(): Certificate = keys.certificate
-    override fun getDeviceName(): String = "Pixel Tune"
+    override fun getDeviceName(): String = "aTuneup"
 
     suspend fun pairWith(host: String, port: Int, code: String) = withContext(Dispatchers.IO) {
         pair(host, port, code.trim())

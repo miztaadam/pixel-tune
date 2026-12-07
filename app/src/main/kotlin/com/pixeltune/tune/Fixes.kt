@@ -37,7 +37,7 @@ object Fixes {
     /** How long the phone waits after optimizing before restarting, so a connected phone sees it finish. */
     const val FINISH_PAUSE_SECONDS = 8
 
-    /** Where Pixel Tune keeps its files on the other phone. The shell user can write here. */
+    /** Where aTuneup keeps its files on the other phone. The shell user can write here. */
     const val WORK_DIR = "/data/local/tmp/pixeltune"
 
     /**
@@ -48,7 +48,7 @@ object Fixes {
      */
     fun optimizeScript(dir: String = WORK_DIR, pauseSeconds: Int = FINISH_PAUSE_SECONDS): String = """
         |#!/system/bin/sh
-        |# Pixel Tune: optimizes apps on this phone. Runs on its own once started.
+        |# aTuneup: optimizes apps on this phone. Runs on its own once started.
         |trap '' HUP
         |D=$dir
         |echo "started $(date +%s) $$" > ${'$'}D/status
@@ -66,6 +66,7 @@ object Fixes {
         |case "$(cat ${'$'}D/after 2>/dev/null)" in
         |  restart) rm -f ${'$'}D/after; $RESTART ;;
         |  off) rm -f ${'$'}D/after; $TURN_OFF_DEBUGGING ;;
+        |  wifioff) rm -f ${'$'}D/after; $TURN_OFF_WIRELESS ;;
         |esac
         |""".trimMargin()
 
@@ -77,12 +78,13 @@ object Fixes {
     fun startOptimize(
         dir: String = WORK_DIR,
         afterwards: Afterwards = Afterwards.NOTHING,
-        pauseSeconds: Int = FINISH_PAUSE_SECONDS
+        pauseSeconds: Int = FINISH_PAUSE_SECONDS,
+        wirelessOnly: Boolean = false
     ): String {
         val run = "sh $dir/optimize.sh </dev/null >/dev/null 2>&1 &"
         val after = when (afterwards) {
             Afterwards.RESTART -> "echo restart > $dir/after; "
-            Afterwards.TURN_OFF -> "echo off > $dir/after; "
+            Afterwards.TURN_OFF -> "echo ${offWord(wirelessOnly)} > $dir/after; "
             Afterwards.NOTHING -> ""
         }
         // A quoted heredoc writes the script as-is, with no tools beyond the shell itself.
@@ -97,10 +99,10 @@ object Fixes {
      * Asks the running optimization to turn off debugging, or restart, when it finishes.
      * Prints `already` if it had finished before the request landed, so the caller does it itself.
      */
-    fun whenOptimizeDone(afterwards: Afterwards, dir: String = WORK_DIR): String {
+    fun whenOptimizeDone(afterwards: Afterwards, dir: String = WORK_DIR, wirelessOnly: Boolean = false): String {
         val word = when (afterwards) {
             Afterwards.RESTART -> "restart"
-            Afterwards.TURN_OFF -> "off"
+            Afterwards.TURN_OFF -> offWord(wirelessOnly)
             Afterwards.NOTHING -> return "rm -f $dir/after"
         }
         return "echo $word > $dir/after; grep -q '^finished' $dir/status 2>/dev/null && rm -f $dir/after && echo already"
@@ -118,8 +120,21 @@ object Fixes {
      */
     const val RESTART = "(svc power reboot || reboot) & sleep 1; $TURN_OFF_DEBUGGING"
 
+    /**
+     * Wireless debugging only: for tuning this phone itself, where USB debugging may be on for
+     * reasons of the owner's own. A restart turns wireless debugging off anyway.
+     */
+    const val TURN_OFF_WIRELESS = "settings put global adb_wifi_enabled 0"
+
     /** Finishing up after the run: restart (which turns debugging off too), or just turn it off. */
-    fun finish(restart: Boolean): String = if (restart) RESTART else TURN_OFF_DEBUGGING
+    fun finish(restart: Boolean, wirelessOnly: Boolean = false): String = when {
+        restart && wirelessOnly -> "(svc power reboot || reboot) & sleep 1; $TURN_OFF_WIRELESS"
+        restart -> RESTART
+        wirelessOnly -> TURN_OFF_WIRELESS
+        else -> TURN_OFF_DEBUGGING
+    }
+
+    private fun offWord(wirelessOnly: Boolean) = if (wirelessOnly) "wifioff" else "off"
 
     private fun num(value: Float): String =
         if (value == value.toLong().toFloat()) String.format(Locale.ROOT, "%.1f", value)

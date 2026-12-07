@@ -1,4 +1,4 @@
-Fonts bundled with Pixel Tune for the AppsbyAdam brand marks
+Fonts bundled with aTuneup for the AppsbyAdam brand marks
 
 res/font/inter_black.ttf (Inter Black, Latin subset)
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
