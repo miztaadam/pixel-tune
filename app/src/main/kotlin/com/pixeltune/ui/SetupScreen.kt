@@ -1,0 +1,430 @@
+package com.pixeltune.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pixeltune.adb.FoundService
+
+/** One phone on the network, with whichever of its services were found. */
+data class FoundPhone(val host: String, val serial: String?, val pairing: FoundService?, val connect: FoundService?)
+
+fun groupPhones(found: List<FoundService>): List<FoundPhone> =
+    found.groupBy { it.serial ?: it.host }.values.map { services ->
+        val pairing = services.firstOrNull { it.kind == FoundService.Kind.PAIRING }
+        val connect = services.firstOrNull { it.kind == FoundService.Kind.CONNECT }
+        val any = pairing ?: connect!!
+        FoundPhone(any.host, any.serial, pairing, connect)
+    }.sortedBy { it.host }
+
+@Composable
+fun SetupContent(
+    state: UiState,
+    onPair: (host: String, port: Int, code: String, serial: String?) -> Unit,
+    onConnect: (FoundService) -> Unit,
+    onConnectManual: (host: String, port: Int) -> Unit,
+    onConnectUsb: () -> Unit = {},
+    needsNetworkPermission: Boolean = false,
+    onAllowNetwork: () -> Unit = {},
+    onWifiOpened: () -> Unit = {}
+) {
+    var pairTarget by remember { mutableStateOf<FoundPhone?>(null) }
+    val idle = state.busy == null
+
+    Header("Pixel Tune", "Speed up his Pixel from your phone")
+
+    UsbCard(state, idle, onConnectUsb)
+
+    var wifiOpen by rememberSaveable { mutableStateOf(false) }
+    MidnightCard {
+        Row(
+            Modifier.fillMaxWidth().clickable { wifiOpen = !wifiOpen; if (wifiOpen) onWifiOpened() },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Use Wi-Fi instead", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "No cable needed, but both phones must be on the same Wi-Fi, and some networks block it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(if (wifiOpen) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+        }
+    }
+    if (wifiOpen) {
+        WifiSetup(state, idle, needsNetworkPermission, onAllowNetwork, onConnect, onPair, onConnectManual) { pairTarget = it }
+    }
+
+    pairTarget?.let { phone ->
+        PairDialog(
+            host = phone.host,
+            onDismiss = { pairTarget = null },
+            onPair = { code ->
+                pairTarget = null
+                onPair(phone.host, phone.pairing!!.port, code, phone.serial)
+            }
+        )
+    }
+}
+
+@Composable
+fun Header(title: String, subtitle: String) {
+    Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
+        Spacer(Modifier.height(2.dp))
+        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
+    MidnightCard {
+        Text("Connect with a USB cable", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "About 2 minutes the first time. After that, just plug in.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(16.dp))
+
+        // Live status of the cable.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            when (state.usb) {
+                UsbStatus.NOTHING -> CircularProgressIndicator(
+                    Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                UsbStatus.NO_DEBUGGING, UsbStatus.WAITING_FOR_ALLOW -> Dot(Level.WARN, 10)
+                UsbStatus.READY -> Dot(Level.GOOD, 10)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when (state.usb) {
+                        UsbStatus.NOTHING -> "Waiting for his Pixel…"
+                        UsbStatus.NO_DEBUGGING -> "Plugged in, but USB debugging is off"
+                        UsbStatus.READY -> "${state.usbName ?: "His phone"} is plugged in"
+                        UsbStatus.WAITING_FOR_ALLOW -> "Look at his Pixel and tap Allow"
+                    },
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    when (state.usb) {
+                        UsbStatus.NOTHING -> "Plug the cable into both phones. Nothing after 10 seconds? See below."
+                        UsbStatus.NO_DEBUGGING -> "Do steps 1 and 2 below on his Pixel, then unplug and plug in again."
+                        UsbStatus.READY -> if (idle) "Tap Connect." else "Connecting…"
+                        UsbStatus.WAITING_FOR_ALLOW -> "Unlock it, tick \"Always allow from this computer\", then tap Allow."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (state.usb == UsbStatus.READY) {
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton("Connect", onConnectUsb, enabled = idle)
+        }
+
+        HairDivider(Modifier.padding(vertical = 18.dp))
+        Step(1, "On his Pixel, open Settings → About phone and tap Build number 7 times, until it says you're a developer. It may ask for his PIN.")
+        Step(2, "Go to Settings → System → Developer options and turn on USB debugging.")
+        Step(3, "Connect the phones with a USB-C to USB-C cable. It needs to be one that carries data: most phone cables do.")
+        Step(4, "On your phone, tap OK when asked to let Pixel Tune use the USB device.")
+        Step(5, "On his Pixel, tick \"Always allow from this computer\" and tap Allow. That's it: the health check appears here.", last = true)
+
+        var help by rememberSaveable { mutableStateOf(false) }
+        HairDivider(Modifier.padding(top = 18.dp, bottom = 6.dp))
+        Row(
+            Modifier.fillMaxWidth().clickable { help = !help }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Nothing showing up?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Icon(if (help) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+        }
+        if (help) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+                Tip(
+                    "Your phone has to be in charge of the cable. Pull down from the top of your phone, tap the " +
+                        "USB notification, and set \"USB controlled by\" to \"This device\". On his Pixel, set it to " +
+                        "\"Connected device\"."
+                )
+                Tip("Unplug and plug in again, or turn the cable round so the other end is in your phone.")
+                Tip("Try a different cable. Some cheap ones only charge.")
+                Tip("A USB-C OTG adapter on your phone's end makes your phone the one in charge.")
+                Tip("Your phone charges his while they're connected. That's normal.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tip(text: String) {
+    Row {
+        Text("•", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun WifiSetup(
+    state: UiState,
+    idle: Boolean,
+    needsNetworkPermission: Boolean,
+    onAllowNetwork: () -> Unit,
+    onConnect: (FoundService) -> Unit,
+    onPair: (host: String, port: Int, code: String, serial: String?) -> Unit,
+    onConnectManual: (host: String, port: Int) -> Unit,
+    onPairTarget: (FoundPhone) -> Unit
+) {
+    val phones = groupPhones(state.found)
+    if (needsNetworkPermission) {
+        MidnightCard {
+            Text("Allow access to your Wi-Fi network", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Pixel Tune needs it to find and talk to his phone. It doesn't connect to anything else.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton("Allow", onAllowNetwork)
+        }
+    }
+    val anyPaired = state.paired.isNotEmpty()
+    MidnightCard {
+        Text(if (anyPaired) "Connect again" else "Get his Pixel ready", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (anyPaired) "About 30 seconds. You only pair once."
+            else "About 2 minutes the first time. After that, reconnecting takes seconds.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(14.dp))
+        if (anyPaired) {
+            Step(1, "Put both phones on the same Wi-Fi.")
+            Step(2, "On his Pixel: Settings → System → Developer options → turn on Wireless debugging.")
+            Step(3, "His phone appears below and this one connects by itself.", last = true)
+        } else {
+            Step(1, "Put both phones on the same Wi-Fi. A hotspot from one of them works too.")
+            Step(2, "On his Pixel, open Settings → About phone and tap Build number 7 times, until it says you're a developer. It may ask for his PIN.")
+            Step(3, "Go to Settings → System → Developer options and turn on Wireless debugging. Tap Allow if it asks about this network.")
+            Step(4, "Tap the words Wireless debugging to open it, then tap Pair device with pairing code. Leave that code on screen.")
+            Step(5, "His phone appears below. Tap Pair and type the 6-digit code. It connects straight after.", last = true)
+        }
+    }
+
+    SectionLabel("Phones nearby")
+
+    if (phones.isEmpty()) {
+        MidnightCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Looking for his phone…", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "It shows up here once Wireless debugging is on.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    } else {
+        phones.forEach { phone ->
+            val pairedBefore = phone.serial != null && phone.serial in state.paired
+            MidnightCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(44.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Outlined.PhoneAndroid, null) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Phone at ${phone.host}", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(2.dp))
+                        StatusLine(
+                            if (pairedBefore || phone.pairing != null) Level.GOOD else Level.NEUTRAL,
+                            when {
+                                phone.pairing != null -> "Ready to pair"
+                                pairedBefore -> "Paired before"
+                                else -> "Wireless debugging on. Tap Pair device with pairing code on it."
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (phone.pairing != null) {
+                        PrimaryButton("Pair", { onPairTarget(phone) }, enabled = idle)
+                    }
+                    if (phone.connect != null && (pairedBefore || phone.pairing == null)) {
+                        val connectButton: @Composable () -> Unit = {
+                            if (pairedBefore) PrimaryButton("Connect", { onConnect(phone.connect) }, enabled = idle)
+                            else SecondaryButton("Connect", { onConnect(phone.connect) }, enabled = idle)
+                        }
+                        connectButton()
+                    }
+                }
+            }
+        }
+    }
+
+    ManualEntry(enabled = idle, onPair = onPair, onConnect = onConnectManual)
+
+}
+
+@Composable
+private fun Step(number: Int, text: String, last: Boolean = false) {
+    Row(Modifier.padding(bottom = if (last) 0.dp else 12.dp)) {
+        Box(
+            Modifier.size(24.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("$number", style = MaterialTheme.typography.labelMedium, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+private fun PairDialog(host: String, onDismiss: () -> Unit, onPair: (String) -> Unit) {
+    var code by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Pair with $host") },
+        text = {
+            Column {
+                Text(
+                    "Enter the 6-digit code shown on his Pixel.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { v -> code = v.filter(Char::isDigit).take(6) },
+                    singleLine = true,
+                    placeholder = { Text("123456") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    textStyle = MaterialTheme.typography.titleLarge.copy(
+                        letterSpacing = 6.sp, textAlign = TextAlign.Center, fontFeatureSettings = "tnum"
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onPair(code) }, enabled = code.length == 6) { Text("Pair") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun ManualEntry(
+    enabled: Boolean,
+    onPair: (host: String, port: Int, code: String, serial: String?) -> Unit,
+    onConnect: (host: String, port: Int) -> Unit
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    var address by rememberSaveable { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
+    MidnightCard {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Not showing up?", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Type the address from his screen instead.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+        }
+        if (open) {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "To pair: use the IP address & port and the code from his pairing pop-up. " +
+                    "To connect after pairing: use the IP address & port at the top of his Wireless debugging screen and leave the code empty.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = address,
+                onValueChange = { address = it.trim() },
+                label = { Text("IP address & port") },
+                placeholder = { Text("192.168.1.23:37155") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = code,
+                onValueChange = { v -> code = v.filter(Char::isDigit).take(6) },
+                label = { Text("Pairing code (only to pair)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            val parsed = parseAddress(address)
+            PrimaryButton(
+                if (code.isEmpty()) "Connect" else "Pair",
+                onClick = {
+                    val (host, port) = parsed ?: return@PrimaryButton
+                    if (code.isEmpty()) onConnect(host, port) else onPair(host, port, code, null)
+                },
+                enabled = enabled && parsed != null && (code.isEmpty() || code.length == 6)
+            )
+        }
+    }
+}
+
+/** "192.168.1.23:37155" → host and port. */
+fun parseAddress(text: String): Pair<String, Int>? {
+    val host = text.substringBeforeLast(':', "").trim().removePrefix("[").removeSuffix("]")
+    val port = text.substringAfterLast(':', "").trim().toIntOrNull() ?: return null
+    if (host.isEmpty() || port !in 1..65535) return null
+    return host to port
+}

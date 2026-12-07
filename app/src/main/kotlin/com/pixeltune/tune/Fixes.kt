@@ -1,0 +1,106 @@
+package com.pixeltune.tune
+
+import java.util.Base64
+import java.util.Locale
+
+/** Shell commands for each fix. Pure, so they can be unit tested. */
+object Fixes {
+
+    const val WINDOW = "window_animation_scale"
+    const val TRANSITION = "transition_animation_scale"
+    const val ANIMATOR = "animator_duration_scale"
+    const val PEAK = "peak_refresh_rate"
+    const val MIN = "min_refresh_rate"
+
+    fun setAnimations(scale: Float): String =
+        listOf(WINDOW, TRANSITION, ANIMATOR).joinToString("; ") { "settings put global $it ${num(scale)}" }
+
+    fun alwaysMaxRefresh(hz: Float): String =
+        "settings put system $PEAK ${num(hz)}; settings put system $MIN ${num(hz)}"
+
+    /** Puts a setting back as it was; null means it was unset, so it is deleted. */
+    fun restore(namespace: String, key: String, original: Float?): String =
+        if (original == null) "settings delete $namespace $key" else "settings put $namespace $key ${num(original)}"
+
+    /**
+     * Runs the job Android normally runs overnight while charging: compiles apps with their usage
+     * profiles. Makes the biggest difference in the days after a system update.
+     */
+    const val COMPILE_APPS = "cmd package bg-dexopt-job"
+
+    /** Fallback for builds where the background job can't be started from the shell. */
+    const val COMPILE_APPS_FALLBACK = "cmd package compile -m speed-profile -a"
+
+    /** Where Pixel Tune keeps its files on the other phone. The shell user can write here. */
+    const val WORK_DIR = "/data/local/tmp/pixeltune"
+
+    /**
+     * The script that optimizes apps on the other phone. It runs there in its own session, so it
+     * carries on when this phone disconnects, and writes its progress to `status`:
+     * `started <time> <pid>`, then `finished <time> <exit code>`. Afterwards it does what the
+     * `after` file asks: turn off wireless debugging, restart, or nothing.
+     */
+    fun optimizeScript(dir: String = WORK_DIR): String = """
+        |#!/system/bin/sh
+        |# Pixel Tune: optimizes apps on this phone. Runs on its own once started.
+        |trap '' HUP
+        |D=$dir
+        |echo "started $(date +%s) $$" > ${'$'}D/status
+        |out=$($COMPILE_APPS 2>&1); code=$?
+        |case "${'$'}out" in
+        |  *Failure*|*"Unknown command"*|*Exception*)
+        |    out=$($COMPILE_APPS_FALLBACK 2>&1); code=$? ;;
+        |esac
+        |echo "${'$'}out" | tail -n 20 > ${'$'}D/optimize.log
+        |echo "finished $(date +%s) ${'$'}code" >> ${'$'}D/status
+        |case "$(cat ${'$'}D/after 2>/dev/null)" in
+        |  restart) rm -f ${'$'}D/after; $RESTART ;;
+        |  off) rm -f ${'$'}D/after; $TURN_OFF_DEBUGGING ;;
+        |esac
+        |""".trimMargin()
+
+    /**
+     * Writes the script to the other phone and starts it detached from this connection. Prints
+     * `launched` once it is on its way.
+     */
+    fun startOptimize(dir: String = WORK_DIR): String {
+        val encoded = Base64.getEncoder().encodeToString(optimizeScript(dir).toByteArray())
+        val run = "sh $dir/optimize.sh </dev/null >/dev/null 2>&1 &"
+        return listOf(
+            "mkdir -p $dir",
+            "rm -f $dir/status $dir/after $dir/optimize.log",
+            "echo $encoded | base64 -d > $dir/optimize.sh",
+            "if command -v setsid >/dev/null; then setsid $run else nohup $run fi",
+            "echo launched"
+        ).joinToString("; ")
+    }
+
+    /**
+     * Asks the running optimization to turn off debugging, or restart, when it finishes.
+     * Prints `already` if it had finished before the request landed, so the caller does it itself.
+     */
+    fun whenOptimizeDone(afterwards: Afterwards, dir: String = WORK_DIR): String {
+        val word = when (afterwards) {
+            Afterwards.RESTART -> "restart"
+            Afterwards.TURN_OFF -> "off"
+            Afterwards.NOTHING -> return "rm -f $dir/after"
+        }
+        return "echo $word > $dir/after; grep -q '^finished' $dir/status 2>/dev/null && rm -f $dir/after && echo already"
+    }
+
+    /** Asks Android to free this much cache space, which clears every app's cache. */
+    const val CLEAR_CACHES = "pm trim-caches 999G"
+
+    /** Turns wireless and USB debugging off; the connection drops straight after. */
+    const val TURN_OFF_DEBUGGING = "settings put global adb_wifi_enabled 0; settings put global adb_enabled 0"
+
+    /**
+     * Restarts, and turns debugging off as it goes: the restart is asked for first, in the
+     * background, so turning debugging off (which ends this connection) can't stop it.
+     */
+    const val RESTART = "(svc power reboot || reboot) & sleep 1; $TURN_OFF_DEBUGGING"
+
+    private fun num(value: Float): String =
+        if (value == value.toLong().toFloat()) String.format(Locale.ROOT, "%.1f", value)
+        else String.format(Locale.ROOT, "%s", value)
+}

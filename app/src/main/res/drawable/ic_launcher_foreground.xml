@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Sheared industrial tag from the AppsbyAdam kit, cut corner top right -->
+    <path android:fillColor="#050608" android:strokeColor="#7A7D82" android:strokeWidth="1.6"
+        android:pathData="M25,25L71,25L83,37L83,83L25,83Z" />
+    <!-- Gauge: slow end in steel, fast end in chalk -->
+    <path android:strokeColor="#7A7D82" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M38.03,67.81 A17,17 0 0,1 47.63,46.24" />
+    <path android:strokeColor="#EAEAE6" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M50.47,45.37 A17,17 0 0,1 69.97,67.81" />
+    <!-- Needle and hub -->
+    <path android:fillColor="#EAEAE6" android:pathData="M55.26,63.14 L63.7,51.22 L52.74,60.86 Z" />
+    <path android:fillColor="#EAEAE6" android:pathData="M50.4,62a3.6,3.6 0 1,0 7.2,0a3.6,3.6 0 1,0 -7.2,0z" />
+    <!-- Base line, as on the kit's lockup -->
+    <path android:fillColor="#7A7D82" android:pathData="M35,74h38v2.2h-38z" />
+</vector>
