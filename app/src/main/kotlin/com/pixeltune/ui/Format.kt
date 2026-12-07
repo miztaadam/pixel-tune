@@ -51,8 +51,8 @@ object Errors {
         val text = (t.message ?: t.javaClass.simpleName)
         if (t is AppViewModel.BlockedByPhone) return t.brand.blockedFix
         if (t is RemoteAdb.NoCommands) {
-            return "Connected, but this phone won't run any commands for aTuneup. If a VPN such as Tailscale is " +
-                "on, pause it. Then turn Wireless debugging off and on again, and tap Connect. (Details: ${t.message})"
+            return "Connected, but this phone won't run any commands for aTuneup. Turn Wireless debugging off " +
+                "and on again, then tap Connect. (Details: ${t.message})"
         }
         if (t is AppViewModel.StoppedAnswering) {
             return "Connected, but this phone stopped answering partway through the health check (at " +

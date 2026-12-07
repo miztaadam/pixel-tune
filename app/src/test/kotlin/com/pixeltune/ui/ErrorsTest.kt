@@ -28,11 +28,10 @@ class ErrorsTest {
     }
 
     @Test
-    fun `a phone that runs no commands says so, and suggests pausing a VPN`() {
+    fun `a phone that runs no commands says so, with what each way did`() {
         val t = RemoteAdb.NoCommands(listOf("shell: The phone didn't answer within 8 seconds", "exec: The phone didn't answer within 8 seconds"))
         val text = Errors.explain(AppViewModel.READING_SELF, t)
         assertTrue(text, text.startsWith("Connected, but this phone won't run any commands"))
-        assertTrue(text, text.contains("Tailscale"))
         assertTrue(text, text.contains("exec:"))
     }
 

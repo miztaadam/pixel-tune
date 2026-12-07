@@ -10,7 +10,6 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.security.PrivateKey
 import java.security.cert.Certificate
@@ -85,20 +84,10 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
      * [timeoutMs], a phone that doesn't finish answering in time is hung up on.
      */
     suspend fun shell(command: String, timeoutMs: Long? = null, hangUpOnTimeout: Boolean = true): String {
-        val destination = service + command
+        val marker = ShellOutput.newMarker()
+        val destination = service + ShellOutput.withMarker(command, marker)
         val read = {
-            openStream(destination).use { stream ->
-                val out = ByteArrayOutputStream()
-                stream.openInputStream().use { input ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                    }
-                }
-                out.toString(Charsets.UTF_8.name())
-            }
+            openStream(destination).use { stream -> ShellOutput.readUntil(stream.openInputStream(), marker) }
         }
         return if (timeoutMs == null) runInterruptible(Dispatchers.IO) { read() }
         else bounded("The phone", timeoutMs, hangUpOnTimeout) { read() }
