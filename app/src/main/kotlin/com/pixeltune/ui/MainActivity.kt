@@ -3,6 +3,7 @@ package com.pixeltune.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -37,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pixeltune.remind.Reminder
+import com.pixeltune.tune.ManualTip
 import com.pixeltune.tune.Plan
 
 class MainActivity : ComponentActivity() {
@@ -90,10 +93,12 @@ class MainActivity : ComponentActivity() {
                     needsNetworkPermission = needsNetworkPermission.value,
                     onAllowNetwork = { requestNetwork.launch(LOCAL_NETWORK) },
                     onStartSelfPairing = ::startSelfPairing,
+                    onReminder = ::setReminder,
                     vm = vm
                 )
             }
         }
+        if (savedInstanceState == null) handleShortcut(intent)
     }
 
     override fun onStart() {
@@ -118,8 +123,37 @@ class MainActivity : ComponentActivity() {
         Build.VERSION.SDK_INT < 37 ||
             ContextCompat.checkSelfPermission(this, LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
 
-    private companion object {
-        const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    /** Opened from the Quick Settings tile or the monthly reminder: tune this phone. */
+    private fun handleShortcut(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_TUNE_SELF, false) == true) {
+            intent.removeExtra(EXTRA_TUNE_SELF)
+            vm.tuneSelfFromShortcut()
+            if (needsNetworkPermission.value) requestNetwork.launch(LOCAL_NETWORK)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShortcut(intent)
+    }
+
+    /** Turning the monthly reminder on asks for notifications first, where Android needs that. */
+    private val requestReminderNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        vm.setReminder(granted)
+        if (!granted) vm.notice("The reminder needs notifications. Allow them for aTuneup in Settings to use it.")
+    }
+
+    private fun setReminder(on: Boolean) {
+        if (on && !Reminder.canNotify(this) && Build.VERSION.SDK_INT >= 33) {
+            requestReminderNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else vm.setReminder(on)
+    }
+
+    companion object {
+        /** Intent extra: open ready to tune this phone. */
+        const val EXTRA_TUNE_SELF = "com.pixeltune.TUNE_SELF"
+        private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }
 
@@ -132,6 +166,7 @@ private fun Screen(
     needsNetworkPermission: Boolean,
     onAllowNetwork: () -> Unit,
     onStartSelfPairing: () -> Unit,
+    onReminder: (Boolean) -> Unit,
     vm: AppViewModel
 ) {
     val snapshot = state.snapshot
@@ -143,12 +178,22 @@ private fun Screen(
         else -> Screen.SETUP
     }
     val reduced = LocalReducedMotion.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val onCopyDetails = { copyDetails(context, vm.details()) }
+    val onTip: (ManualTip) -> Unit = { tip ->
+        tip.shortcut?.let { shortcut ->
+            if (state.link == Link.SELF) {
+                runCatching { context.startActivity(android.content.Intent(shortcut.action)) }
+                    .onFailure { vm.openOnPhone(shortcut) }
+            } else vm.openOnPhone(shortcut)
+        }
+    }
     AppScaffold {
         Reveal(state.busy != null) {
             Column(Modifier.padding(bottom = 12.dp)) { BusyBanner(state.busy.orEmpty(), state.busyHint) }
         }
         Reveal(state.message != null) {
-            state.message?.let { Column(Modifier.padding(bottom = 12.dp)) { MessageBanner(it, vm::dismissMessage) } }
+            state.message?.let { Column(Modifier.padding(bottom = 12.dp)) { MessageBanner(it, vm::dismissMessage, onCopyDetails) } }
         }
         AnimatedContent(
             targetState = screen,
@@ -162,14 +207,20 @@ private fun Screen(
             ProvideEntrance(target) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (target) {
-                        Screen.DONE -> run?.let { r -> DoneContent(r, snapshot?.let(Plan::tips).orEmpty(), vm::tuneAnother) }
+                        Screen.DONE -> run?.let { r ->
+                            DoneContent(
+                                r, snapshot?.let(Plan::tips).orEmpty(), vm::tuneAnother, onCopyDetails, onTip,
+                                reminderOn = state.reminderOn, onReminder = onReminder
+                            )
+                        }
                         Screen.RUN -> run?.let { r -> RunContent(r, vm::stop) }
                         Screen.PLAN -> snapshot?.let { s ->
                             PlanContent(
                                 state, s,
                                 onStart = vm::start,
                                 onDisconnect = { vm.disconnect() },
-                                onUndo = vm::restoreOriginals
+                                onUndo = vm::restoreOriginals,
+                                onTip = onTip
                             )
                         }
                         Screen.SETUP -> SetupContent(
@@ -187,7 +238,9 @@ private fun Screen(
                             },
                             onStartSelfPairing = onStartSelfPairing,
                             onPairSelf = { vm.pairSelf(it) },
-                            onConnectSelf = vm::connectSelf
+                            onConnectSelf = vm::connectSelf,
+                            onClearHistory = vm::clearHistory,
+                            onReminder = onReminder
                         )
                     }
                 }

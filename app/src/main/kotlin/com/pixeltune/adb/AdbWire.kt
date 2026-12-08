@@ -24,6 +24,9 @@ object AdbWire {
     const val A_WRTE = 0x45545257
     const val A_STLS = 0x534c5453
 
+    /** The only version of the switch to TLS there is so far. */
+    const val STLS_VERSION = 0x01000000
+
     /** Protocol version that lets either side skip payload checksums. We still send them. */
     const val VERSION = 0x01000001
     const val MAX_PAYLOAD = 256 * 1024

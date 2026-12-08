@@ -38,7 +38,30 @@ class AdbClient(
         fun read(buffer: ByteArray): Int
 
         fun close()
+
+        /** Sends anything buffered. A pipe that writes straight through needn't do anything. */
+        fun flush() = Unit
     }
+
+    /**
+     * A pipe that can switch to TLS part-way, as wireless debugging asks for with STLS: TLS 1.3,
+     * with this phone's certificate as the client certificate the other phone paired with.
+     */
+    interface TlsTransport : Transport {
+        /** Runs the TLS handshake on the open connection; reads and writes then go through it. */
+        fun startTls()
+    }
+
+    /**
+     * The phone ended the connection after switching to TLS but before letting us in: it didn't
+     * accept this phone's certificate, which means it has forgotten (or never had) the pairing.
+     * It may say so as a TLS error or simply hang up, depending on timing.
+     */
+    class CertificateRejected(cause: Throwable) : IOException("The phone didn't accept this phone's certificate", cause)
+
+    /** The phone didn't finish answering within the time allowed. */
+    class TooSlow(timeoutMs: Long, cause: Throwable?) :
+        IOException("The phone didn't answer within ${timeoutMs / 1000} seconds", cause)
 
     /** Called when the phone asks its owner to allow this key: "Allow USB debugging?". */
     @Volatile
@@ -58,6 +81,9 @@ class AdbClient(
 
     @Volatile
     private var closed = false
+
+    @Volatile
+    private var tlsStarted = false
     private var sentSignature = false
     private var sentPublicKey = false
     private val connected = CompletableDeferred<String>()
@@ -97,7 +123,7 @@ class AdbClient(
         } catch (t: TimeoutCancellationException) {
             streams.remove(stream.localId)
             if (stream.remoteId != 0) runCatching { send(A_CLSE, stream.localId, stream.remoteId) }
-            throw IOException("The phone took too long to answer", t)
+            throw TooSlow(timeoutMs, t)
         }
         return synchronized(stream.output) { stream.output.toString(Charsets.UTF_8.name()) }
     }
@@ -144,7 +170,15 @@ class AdbClient(
                 isConnected = true
                 connected.complete(banner)
             }
-            A_STLS -> throw AdbWire.ProtocolException("The phone asked for an encrypted connection, which USB doesn't use")
+            A_STLS -> {
+                // Wireless debugging: agree, then switch the connection to TLS. The phone checks
+                // our certificate against the ones it paired with, then sends CNXN; no AUTH.
+                val tls = transport as? TlsTransport
+                    ?: throw AdbWire.ProtocolException("The phone asked for an encrypted connection, which USB doesn't use")
+                send(A_STLS, AdbWire.STLS_VERSION, 0)
+                tlsStarted = true
+                tls.startTls()
+            }
             A_OKAY -> streams[message.arg1]?.let { if (it.remoteId == 0) it.remoteId = message.arg0 }
             A_WRTE -> {
                 val stream = streams[message.arg1]
@@ -168,8 +202,9 @@ class AdbClient(
     }
 
     private fun onClosed(cause: Throwable) {
+        val reason = if (tlsStarted && !connected.isCompleted && !closed) CertificateRejected(cause) else cause
         isConnected = false
-        connected.completeExceptionally(cause)
+        connected.completeExceptionally(reason)
         streams.values.forEach { it.done.completeExceptionally(cause) }
         streams.clear()
     }
@@ -178,6 +213,7 @@ class AdbClient(
         synchronized(writeLock) {
             transport.write(AdbWire.header(command, arg0, arg1, payload))
             if (payload.isNotEmpty()) transport.write(payload)
+            transport.flush()
         }
     }
 }

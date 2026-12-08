@@ -145,4 +145,15 @@ class OptimizeJobTest {
         assertTrue(log, log.contains("settings put global adb_wifi_enabled 0"))
         assertFalse(log, log.contains("adb_enabled 0"))
     }
+
+    @Test
+    fun aTuneupCanTakeTheFinishBackWhileThePhoneWaits() {
+        cmdStub("Success", seconds = 1)
+        sh(Fixes.startOptimize(work, Afterwards.TURN_OFF, pauseSeconds = 3, wirelessOnly = true))
+        waitFor(OptimizeJob.State.FINISHED)
+        // Still connected and timing apps: the phone mustn't turn wireless debugging off under it.
+        assertTrue(sh(Fixes.cancelAfterwards(work)).contains("cancelled"))
+        Thread.sleep(4_000)
+        assertFalse(calls.readText().contains("adb_wifi_enabled 0"))
+    }
 }

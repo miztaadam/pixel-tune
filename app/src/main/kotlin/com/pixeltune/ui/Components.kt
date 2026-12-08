@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -126,6 +128,57 @@ fun Header(title: String, subtitle: String? = null, trailing: (@Composable () ->
         if (trailing != null) {
             Spacer(Modifier.width(12.dp))
             trailing()
+        }
+    }
+}
+
+/**
+ * A tip for something only the phone itself can change. [onOpen], when given, opens the right
+ * settings screen; [openLabel] says where, e.g. "Open on the phone".
+ */
+@Composable
+fun TipCard(tip: com.pixeltune.tune.ManualTip, onOpen: (() -> Unit)? = null, openLabel: String? = null) {
+    MidnightCard {
+        Text(tip.title, style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(4.dp))
+        Text(tip.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val shortcut = tip.shortcut
+        if (onOpen != null && shortcut != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                androidx.compose.material3.TextButton(onClick = onOpen) { Text(openLabel ?: "Open ${shortcut.label}") }
+            }
+        }
+    }
+}
+
+/** The monthly reminder's on/off switch, with a line on what it does. */
+@Composable
+fun ReminderCard(on: Boolean, onChange: (Boolean) -> Unit) {
+    MidnightCard {
+        Row(
+            Modifier.fillMaxWidth().toggleable(value = on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Remind me monthly", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "A notification when this phone hasn't had a tune-up for a month.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            androidx.compose.material3.Switch(
+                checked = on,
+                onCheckedChange = null,
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedTrackColor = Midnight.ReadyGreen,
+                    checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.outline
+                )
+            )
         }
     }
 }
@@ -284,7 +337,7 @@ fun BusyBanner(label: String, hint: String? = null) {
 }
 
 @Composable
-fun MessageBanner(message: Message, onDismiss: () -> Unit) {
+fun MessageBanner(message: Message, onDismiss: () -> Unit, onCopyDetails: (() -> Unit)? = null) {
     val color = if (message.isError) Midnight.ErrorRed else Midnight.ReadyGreen
     MidnightCard(
         onClick = onDismiss,
@@ -296,6 +349,13 @@ fun MessageBanner(message: Message, onDismiss: () -> Unit) {
             Box(Modifier.padding(top = 6.dp)) { Dot(if (message.isError) Level.BAD else Level.GOOD) }
             Spacer(Modifier.width(10.dp))
             Text(message.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        }
+        if (message.isError && onCopyDetails != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                androidx.compose.material3.TextButton(onClick = onCopyDetails) {
+                    Text("Copy details", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
         }
     }
 }

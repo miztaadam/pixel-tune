@@ -95,7 +95,9 @@ data class Health(
     val skinTempC: Float?,
     val memTotalKb: Long,
     val memAvailableKb: Long,
-    val uptimeSeconds: Long
+    val uptimeSeconds: Long,
+    /** How much charge the battery holds compared with new, in percent, where the phone says. */
+    val batteryCapacityPercent: Int? = null
 ) {
     val storageFreeFraction: Float
         get() = if (storageTotalKb > 0) storageFreeKb.toFloat() / storageTotalKb else 0f

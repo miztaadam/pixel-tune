@@ -14,8 +14,8 @@ Three screens: **connect**, **choose**, **run**.
 
 1. **Connect.** Pick *Another phone* (USB cable or Wi-Fi) or *This phone*. Instructions for each
    brand are on screen.
-2. **Choose.** A health check (space, battery and memory rings, temperature, last restart, how
-   recent the system update is), a short "how it works", then one switch per change. The
+2. **Choose.** A health check (space, battery and memory rings, temperature, battery wear where
+   the phone shares it, last restart, how recent the system update is), a short "how it works", then one switch per change. The
    recommended ones start on; anything already set is marked "Already done".
 3. **Start.** Each change runs in turn and is read back from the phone before the next one
    starts, so a tick means it really took effect:
@@ -28,11 +28,19 @@ Three screens: **connect**, **choose**, **run**.
    - **Optimize apps**: Android's overnight app compilation, run now. It runs **on the other
      phone by itself** (a detached script in `/data/local/tmp/pixeltune`), with what to do
      afterwards already set, so you can unplug any time once it has started.
+   - **Time the speed-up**: up to three common apps (Chrome, YouTube, Gmail…) are closed and
+     opened twice with `am start -W` before the changes and again after, keeping the faster
+     time. The summary shows the difference per app; differences under 5% count as the same.
    - **Restart** and/or **turn off debugging** at the end: confirmed by the phone letting go of
      the connection.
 
-A summary follows, with anything only the phone's own menus can do. Original settings are saved
-before the first change, so animations and refresh rate can be put back.
+A summary follows: only steps that actually changed something count as changes, and anything
+only the phone's own menus can do has a button to open that settings screen. Errors have a
+*Copy details* button with the steps and log, for reporting a problem. Original settings are
+saved before the first change, so animations and refresh rate can be put back.
+
+Each tune-up is remembered (*Past tune-ups* on the start screen), and how long optimizing took
+becomes the next estimate for that phone.
 
 ## Tuning this phone
 
@@ -47,6 +55,10 @@ Wireless debugging at 127.0.0.1, the way a computer would. The first time:
 
 After that, just turn on Wireless debugging and open aTuneup. At the end it turns off only
 **wireless** debugging, leaving USB debugging as it was.
+
+Shortcuts: a **Tune up** Quick Settings tile opens aTuneup ready to tune this phone, and an
+optional **monthly reminder** (a daily WorkManager check) sends a notification once a month has
+passed since the last tune-up.
 
 ## Phones and Android versions
 
@@ -82,11 +94,13 @@ enter the code in aTuneup. Both phones must be on the same network.
 
 ## Code
 
-- `adb/AdbWire.kt`, `adb/AdbClient.kt`: a small ADB host (protocol, RSA auth, shell streams) used
-  over USB. `adb/UsbAdb.kt` runs it over Android's USB host API.
-- `adb/RemoteAdb.kt`, `adb/Discovery.kt`: Wi-Fi pairing and connection with
+- `adb/AdbWire.kt`, `adb/AdbClient.kt`: a small ADB host (protocol, RSA auth, STLS, shell
+  streams). `adb/UsbAdb.kt` runs it over Android's USB host API, `adb/TlsSocketTransport.kt`
+  over wireless debugging's TLS 1.3.
+- `adb/RemoteAdb.kt`, `adb/Discovery.kt`: Wi-Fi connection, pairing with
   [libadb-android](https://github.com/MuntashirAkon/libadb-android) (used under Apache-2.0), and
   mDNS discovery of the other phone.
+- `remind/`: the monthly reminder and the Quick Settings tile.
 - `tune/`: what's offered and in what order (`Plan.kt`), the shell commands for each change, the
   health probe and its parser, time estimates, and the saved original settings.
 - `ui/`: Jetpack Compose screens in Apods' Midnight theme, with its motion: staggered entrances,

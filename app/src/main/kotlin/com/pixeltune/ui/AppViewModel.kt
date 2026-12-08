@@ -16,12 +16,17 @@ import com.pixeltune.tune.Brand
 import com.pixeltune.tune.Change
 import com.pixeltune.tune.Estimates
 import com.pixeltune.tune.Fixes
+import com.pixeltune.tune.LaunchTimes
+import com.pixeltune.tune.TuneUp
+import com.pixeltune.tune.History
 import com.pixeltune.tune.OptimizeJob
 import com.pixeltune.tune.Originals
 import com.pixeltune.tune.Plan
 import com.pixeltune.tune.Probe
 import com.pixeltune.tune.Snapshot
+import com.pixeltune.remind.Reminder
 import com.pixeltune.tune.StepKind
+import com.pixeltune.tune.TipShortcut
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,7 +61,14 @@ enum class StepStatus {
     SKIPPED
 }
 
-data class RunStep(val kind: StepKind, val title: String, val status: StepStatus = StepStatus.WAITING, val detail: String? = null)
+data class RunStep(
+    val kind: StepKind,
+    val title: String,
+    val status: StepStatus = StepStatus.WAITING,
+    val detail: String? = null,
+    /** Done, and it changed something: not just checked, timed, or already as it should be. */
+    val changed: Boolean = false
+)
 
 data class RunState(
     val steps: List<RunStep>,
@@ -73,8 +85,16 @@ data class RunState(
     val finished: Boolean = false,
     val stopping: Boolean = false,
     /** Whether the phones are still connected at the end. */
-    val connected: Boolean = true
+    val connected: Boolean = true,
+    /** How long apps took to open before and after, by package, in milliseconds. */
+    val launchBefore: Map<String, Int>? = null,
+    val launchAfter: Map<String, Int>? = null,
+    /** Space clearing caches freed, in KB, once it's run. */
+    val freedKb: Long? = null
 ) {
+    val speed: LaunchTimes.Comparison?
+        get() = if (launchBefore != null && launchAfter != null) LaunchTimes.compare(launchBefore, launchAfter) else null
+
     val doneCount: Int get() = steps.count { it.status == StepStatus.DONE || it.status == StepStatus.HANDED_OFF }
     val current: RunStep? get() = steps.firstOrNull { it.status == StepStatus.RUNNING }
 }
@@ -133,7 +153,11 @@ data class UiState(
     val run: RunState? = null,
     val message: Message? = null,
     val log: List<String> = emptyList(),
-    val canRestoreOriginals: Boolean = false
+    val canRestoreOriginals: Boolean = false,
+    /** Past tune-ups, newest first. */
+    val history: List<TuneUp> = emptyList(),
+    /** Whether the monthly tune-up reminder is on. */
+    val reminderOn: Boolean = false
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -147,8 +171,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val selfDiscovery = Discovery(app, ownOnly = true)
     private val originals = Originals(app)
     private val prefs = app.getSharedPreferences("devices", Context.MODE_PRIVATE)
+    private val historyPrefs = app.getSharedPreferences("history", Context.MODE_PRIVATE)
 
-    private val _state = MutableStateFlow(UiState(paired = loadPaired(), selfPaired = SelfPairing.isPaired(app)))
+    private val _state = MutableStateFlow(UiState(
+            paired = loadPaired(),
+            selfPaired = SelfPairing.isPaired(app),
+            history = History.decode(historyPrefs.getString("items", null)),
+            reminderOn = Reminder.isOn(app)
+        ))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     /** Serials the user disconnected from this visit, so auto-connect doesn't reconnect at once. */
@@ -377,9 +407,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (link == Link.USB) usbAdb.shell(command) else adb.shell(command, timeoutMs)
 
     private val linkConnected: Boolean
-        get() = if (link == Link.USB) usbAdb.isConnected else adb.isConnected
+        get() = if (link == Link.USB) usbAdb.isConnected else adb.connected
 
-    private suspend fun hangUpLink() = if (link == Link.USB) usbAdb.hangUp() else adb.hangUp()
+    private suspend fun hangUpLink() {
+        if (link == Link.USB) usbAdb.hangUp() else adb.hangUp()
+    }
 
     /** For commands that end the connection: don't wait long for an answer that won't come. */
     private suspend fun lastWords(command: String) {
@@ -387,6 +419,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
+
+    /** Opens a tip's settings screen on the phone being tuned, while still connected to it. */
+    fun openOnPhone(shortcut: TipShortcut) = viewModelScope.launch {
+        try {
+            val out = shell(shortcut.command)
+            if (out.contains("Error", ignoreCase = true)) error(out.trim().take(120))
+            message("Opened ${shortcut.label} on ${_state.value.snapshot?.device?.displayName ?: "the phone"}.")
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            log("Couldn't open ${shortcut.label}: ${Errors.describe(t)}")
+            message("Couldn't open ${shortcut.label} on the phone. Open Settings there instead.", isError = true)
+        }
+    }
 
     /** A note from outside the view model, e.g. about a permission. */
     fun notice(text: String) = message(text)
@@ -483,7 +529,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun readInParts(): String {
         val label = _state.value.busy
         label?.let { stage(it, "Testing the connection") }
-        log("Commands run with ${adb.findCommandService()}")
+        adb.ping()
         val out = StringBuilder()
         val skipped = mutableListOf<String>()
         var stalledInARow = 0
@@ -593,7 +639,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var stopRequested = false
 
     /** What a step ended as, with the line shown under it. */
-    private data class Outcome(val status: StepStatus, val detail: String)
+    private data class Outcome(
+        val status: StepStatus,
+        val detail: String,
+        /** Whether it changed something on the phone, for the summary's count. */
+        val changed: Boolean = status == StepStatus.DONE
+    )
 
     /** The phones stopped talking partway through a step. */
     private class Disconnected : Exception("Disconnected")
@@ -619,7 +670,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     deviceName = snapshot.device.displayName,
                     usb = link == Link.USB,
                     self = link == Link.SELF,
-                    estimate = if (StepKind.OPTIMIZE in kinds) Plan.estimate(snapshot) else null,
+                    estimate = if (StepKind.OPTIMIZE in kinds) {
+                        Plan.estimate(snapshot, lastOptimizeSeconds = History.lastOptimizeSeconds(_state.value.history, History.keyFor(snapshot.device)))
+                    } else null,
                     startedAtMs = System.currentTimeMillis()
                 )
             )
@@ -640,13 +693,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (t: Throwable) {
                     if (t is kotlinx.coroutines.CancellationException) throw t
                     Log.w(TAG, "$kind failed", t)
-                    log("$kind failed: ${t.message}")
+                    log("$kind failed: ${Errors.describe(t)}")
                     if (t is Disconnected || !linkConnected) {
                         connected = false
                         Outcome(StepStatus.FAILED, "The phones were disconnected before it finished.")
                     } else Outcome(StepStatus.FAILED, explainStep(kind, t))
                 }
-                setStep(kind, outcome.status, outcome.detail)
+                setStep(kind, outcome.status, outcome.detail, outcome.changed && kind in Plan.SPEED_STEPS)
                 if (outcome.status == StepStatus.HANDED_OFF) {
                     // Optimizing carries on on the phone, and does the finish itself.
                     handOffRest()
@@ -695,14 +748,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 Outcome(StepStatus.FAILED, "This phone can't clear every app's cache at once. Its cleaner app, or Settings → Storage, can.")
             } else {
                 val freed = freeSpaceKb() - before
-                Outcome(
-                    StepStatus.DONE,
-                    if (freed > 10 * 1024) "Checked: freed ${Format.size(freed)}." else "Checked: caches were already small, so there was little to free."
-                )
+                _state.update { it.copy(run = it.run?.copy(freedKb = freed.coerceAtLeast(0))) }
+                if (freed > 10 * 1024) Outcome(StepStatus.DONE, "Checked: freed ${Format.size(freed)}.")
+                else Outcome(StepStatus.DONE, "Checked: caches were already small, so there was little to free.", changed = false)
             }
         }
         StepKind.OPTIMIZE -> optimize(snapshot, chosen)
+        StepKind.MEASURE_BEFORE -> {
+            val times = timeApps()
+            _state.update { it.copy(run = it.run?.copy(launchBefore = times)) }
+            if (times.isEmpty()) {
+                Outcome(StepStatus.FAILED, "Couldn't time any apps. The phone's screen needs to be on and unlocked.")
+            } else {
+                Outcome(
+                    StepStatus.DONE,
+                    "Timed ${times.keys.joinToString { LaunchTimes.name(it) }}: " +
+                        "${LaunchTimes.seconds(times.values.average().toInt())} on average."
+                )
+            }
+        }
+        StepKind.MEASURE_AFTER -> {
+            val before = _state.value.run?.launchBefore.orEmpty()
+            if (before.isEmpty()) {
+                Outcome(StepStatus.SKIPPED, "Not timed: there was nothing to compare with.")
+            } else {
+                val after = timeApps()
+                _state.update { it.copy(run = it.run?.copy(launchAfter = after)) }
+                val speed = LaunchTimes.compare(before, after)
+                if (speed == null) {
+                    Outcome(StepStatus.FAILED, "Couldn't time the apps again. The phone's screen needs to be on and unlocked.")
+                } else {
+                    log("Launch times: ${speed.apps.joinToString { "${it.name} ${it.beforeMs}→${it.afterMs} ms" }}")
+                    Outcome(StepStatus.DONE, "${LaunchTimes.headline(speed)}. ${LaunchTimes.explanation(speed)}")
+                }
+            }
+        }
         StepKind.FINISH -> finishUp(Change.RESTART in chosen, phoneIsDoingIt = false)
+    }
+
+    /** Times a few apps opening on the phone, then goes back where it was. */
+    private suspend fun timeApps(): Map<String, Int> {
+        val back = if (link == Link.SELF) LaunchTimes.comeBackTo(getApplication<Application>().packageName) else LaunchTimes.GO_HOME
+        return LaunchTimes.parse(shell(LaunchTimes.script(back)))
     }
 
     private suspend fun optimize(snapshot: Snapshot, chosen: Set<Change>): Outcome {
@@ -711,7 +798,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Already running from an earlier visit: just tell it what to do when it's done.
             if (shell(Fixes.whenOptimizeDone(afterwards, wirelessOnly = link == Link.SELF)).contains("already")) readOptimize() else snapshot.optimize
         } else {
-            val out = shell(Fixes.startOptimize(afterwards = afterwards, wirelessOnly = link == Link.SELF))
+            val out = shell(
+                Fixes.startOptimize(
+                    afterwards = afterwards,
+                    // Longer when timing apps after: time for aTuneup to take the finish back.
+                    pauseSeconds = if (Change.MEASURE in chosen) Fixes.FINISH_PAUSE_WHEN_TIMING else Fixes.FINISH_PAUSE_SECONDS,
+                    wirelessOnly = link == Link.SELF
+                )
+            )
             if (!out.contains("launched")) error("The phone didn't start it: ${out.trim().take(200)}")
             withTimeoutOrNull(20_000) {
                 var started: OptimizeJob? = null
@@ -730,7 +824,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 OptimizeJob.State.FINISHED -> {
                     val took = Estimates.elapsed(j.elapsedSeconds(System.currentTimeMillis()))
                     log("Optimizing finished in $took")
-                    if (afterwards != Afterwards.NOTHING) {
+                    val timingAfter = _state.value.run?.steps?.any { it.kind == StepKind.MEASURE_AFTER && it.status == StepStatus.WAITING } == true
+                    if (afterwards != Afterwards.NOTHING && timingAfter) {
+                        // Still watching: take the finish back from the phone, so apps can be timed
+                        // first. It waits before finishing up by itself, for just this.
+                        shell(Fixes.cancelAfterwards())
+                    } else if (afterwards != Afterwards.NOTHING) {
                         // The phone finishes up by itself a few seconds after this: watch for it.
                         val finish = _state.value.run?.steps?.firstOrNull { it.kind == StepKind.FINISH }
                         if (finish != null) {
@@ -823,8 +922,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else -> t.message ?: "It didn't work (${t.javaClass.simpleName})."
     }
 
-    private fun setStep(kind: StepKind, status: StepStatus, detail: String?) = _state.update { s ->
-        s.copy(run = s.run?.copy(steps = s.run.steps.map { if (it.kind == kind) it.copy(status = status, detail = detail) else it }))
+    private fun setStep(kind: StepKind, status: StepStatus, detail: String?, changed: Boolean = false) = _state.update { s ->
+        s.copy(run = s.run?.copy(steps = s.run.steps.map { if (it.kind == kind) it.copy(status = status, detail = detail, changed = changed) else it }))
     }
 
     private fun skipRest(why: String) = _state.update { s ->
@@ -841,6 +940,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     status = StepStatus.HANDED_OFF,
                     detail = if (restart) "The phone restarts by itself once optimizing is done." else "The phone turns it off by itself once optimizing is done."
                 )
+                it.kind == StepKind.MEASURE_AFTER -> it.copy(status = StepStatus.SKIPPED, detail = "Not timed: optimizing was left to finish by itself.")
                 else -> it.copy(status = StepStatus.SKIPPED, detail = "Not done")
             }
         }))
@@ -853,12 +953,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { hangUpLink() }
         }
         log("Finished")
+        remember()
         _state.update {
             it.copy(
                 phase = Phase.DONE,
                 run = it.run?.copy(finished = true, connected = stillConnected, stopping = false, finishedAtMs = System.currentTimeMillis())
             )
         }
+    }
+
+    /** Adds the finished tune-up to the history, for the list on the start screen and next time's estimates. */
+    private fun remember() {
+        val s = _state.value
+        val run = s.run ?: return
+        val device = s.snapshot?.device ?: return
+        val optimizeSeconds = run.optimize?.takeIf { it.state == OptimizeJob.State.FINISHED }
+            ?.elapsedSeconds(System.currentTimeMillis())
+        val item = TuneUp(
+            atMs = System.currentTimeMillis(),
+            deviceName = run.deviceName,
+            phoneKey = History.keyFor(device),
+            self = run.self,
+            changes = run.steps.count { it.changed },
+            failed = run.steps.count { it.status == StepStatus.FAILED },
+            freedKb = run.freedKb,
+            optimizeSeconds = optimizeSeconds,
+            faster = run.speed?.faster
+        )
+        val next = History.add(s.history, item)
+        historyPrefs.edit().putString("items", History.encode(next)).apply()
+        _state.update { it.copy(history = next) }
+    }
+
+    fun setReminder(on: Boolean) {
+        Reminder.set(getApplication(), on)
+        _state.update { it.copy(reminderOn = on) }
+    }
+
+    /** From the Quick Settings tile or the reminder: show tuning this phone, unless busy with another. */
+    fun tuneSelfFromShortcut() {
+        if (_state.value.phase == Phase.SETUP && _state.value.busy == null) setTarget(Target.SELF)
+    }
+
+    /** Forgets every past tune-up. */
+    fun clearHistory() {
+        historyPrefs.edit().remove("items").apply()
+        _state.update { it.copy(history = emptyList()) }
     }
 
     /** From the summary: back to the start, ready for another phone. */
@@ -897,7 +1037,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // The stage it got to, e.g. reading the health check after connecting.
                 val stage = _state.value.busy ?: label
                 Log.w(TAG, "$stage failed", t)
-                log("$stage failed: ${t.message}")
+                log("$stage failed: ${Errors.describe(t)}")
                 message(Errors.explain(stage, t), isError = true)
                 if (!linkConnected && _state.value.phase == Phase.CONNECTED) {
                     _state.update { it.copy(phase = Phase.SETUP, snapshot = null) }
@@ -918,7 +1058,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun log(line: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        _state.update { it.copy(log = (it.log + "$time  $line").takeLast(60)) }
+        _state.update { it.copy(log = (it.log + "$time  $line").takeLast(LOG_LINES)) }
+    }
+
+    /**
+     * Everything useful for working out what went wrong, as plain text to paste into a message:
+     * versions, both phones, the steps and the log. No pairing codes or keys are ever logged.
+     */
+    fun details(): String {
+        val s = _state.value
+        val app = getApplication<Application>()
+        val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()
+        return buildString {
+            appendLine("aTuneup ${version.orEmpty()}")
+            appendLine("This phone: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
+            appendLine("Tuning: ${if (s.target == Target.SELF) "this phone" else "another phone"}, over ${link.name.lowercase()}")
+            s.snapshot?.device?.let { d -> appendLine("Phone tuned: ${d.displayName}, Android ${d.android} (SDK ${d.sdk})") }
+            s.message?.let { appendLine().appendLine("Message: ${it.text}") }
+            s.run?.let { r ->
+                appendLine().appendLine("Steps:")
+                r.steps.forEach { appendLine("- ${it.title}: ${it.status.name.lowercase()}${it.detail?.let { d -> " ($d)" }.orEmpty()}") }
+            }
+            appendLine().appendLine("Log:")
+            s.log.forEach(::appendLine)
+        }
     }
 
     private fun loadPaired(): Set<String> = prefs.getStringSet("paired", emptySet()).orEmpty().toSet()
@@ -931,6 +1094,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TAG = "aTuneup"
+        private const val LOG_LINES = 200
 
         const val CONNECTING_SELF = "Connecting to this phone"
         private const val CONNECTING_SELF_HINT = "Takes a few seconds"

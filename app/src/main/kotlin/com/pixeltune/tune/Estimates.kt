@@ -10,8 +10,27 @@ import kotlin.math.max
  */
 object Estimates {
 
-    data class Minutes(val low: Int, val high: Int) {
+    data class Minutes(
+        val low: Int,
+        val high: Int,
+        /** How long it took last time on this phone, when that's what this is based on. */
+        val lastTimeSeconds: Long? = null
+    ) {
         val text: String get() = if (low >= high) "about $high min" else "$low–$high min"
+
+        /** "usually 7–45 min", or "took 3 min last time". */
+        val basis: String get() = lastTimeSeconds?.let { "took ${elapsed(it)} last time" } ?: "usually $text"
+    }
+
+    /**
+     * Based on how long it took on this phone last time. A second run tends to be quicker (only
+     * apps updated since need it), so the range reaches a little below and well above.
+     */
+    fun fromLastTime(seconds: Long): Minutes {
+        val minutes = seconds / 60.0
+        val low = max(1, (minutes * 0.5).toInt())
+        val high = max(low + 1, ceil(minutes * 1.5).toInt())
+        return Minutes(low, high, lastTimeSeconds = seconds)
     }
 
     /** When the app count is unknown, assume a typical phone. */

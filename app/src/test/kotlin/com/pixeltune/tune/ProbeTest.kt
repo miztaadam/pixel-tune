@@ -83,6 +83,21 @@ class ProbeTest {
     }
 
     @Test
+    fun readsBatteryWearWhereThePhoneSharesIt() {
+        val worn = sample.replace("##thermal", "##wear\nfull=3900000\ndesign=4850000\ncycles=412\n##thermal")
+        val h = Probe.parse(worn).health
+        assertEquals(80, h.batteryCapacityPercent)
+        assertEquals(412, h.batteryCycles)
+        // Phones that hide it print nothing after the "=".
+        val hidden = Probe.parse(sample.replace("##thermal", "##wear\nfull=\ndesign=\ncycles=\n##thermal")).health
+        assertNull(hidden.batteryCapacityPercent)
+        assertNull(hidden.batteryCycles)
+        // Nonsense (a design capacity in different units) is ignored rather than shown.
+        assertNull(Probe.batteryCapacity(3_900_000, 4_850))
+        assertEquals(100, Probe.batteryCapacity(5_000, 4_850))
+    }
+
+    @Test
     fun parsesSettings() {
         val t = Probe.parse(sample).settings
         assertNull(t.windowAnimation)

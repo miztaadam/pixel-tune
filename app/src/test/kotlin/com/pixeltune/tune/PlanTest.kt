@@ -85,7 +85,10 @@ class PlanTest {
     fun stepsRunInOrderWithOneFinish() {
         val all = Change.entries.toSet()
         assertEquals(
-            listOf(StepKind.ANIMATIONS, StepKind.REFRESH, StepKind.CACHES, StepKind.OPTIMIZE, StepKind.FINISH),
+            listOf(
+                StepKind.MEASURE_BEFORE, StepKind.ANIMATIONS, StepKind.REFRESH, StepKind.CACHES, StepKind.OPTIMIZE,
+                StepKind.MEASURE_AFTER, StepKind.FINISH
+            ),
             Plan.steps(all)
         )
         assertEquals(listOf(StepKind.CACHES), Plan.steps(setOf(Change.CACHES)))
@@ -128,5 +131,15 @@ class PlanTest {
         assertEquals(90f, Probe.maxFps(listOf("mActiveSfDisplayMode=DisplayMode{id=0, vsync=90.0}")), 0.01f)
         // Nothing usable: assume an ordinary 60 Hz screen.
         assertEquals(60f, Probe.maxFps(listOf("appVsyncOffsetNanos=1000000", "fps=1000")), 0.01f)
+    }
+
+    @Test
+    fun `timing wraps the changes, and is left out with nothing to time`() {
+        val all = setOf(Change.MEASURE, Change.CACHES, Change.OPTIMIZE, Change.TURN_OFF)
+        assertEquals(
+            listOf(StepKind.MEASURE_BEFORE, StepKind.CACHES, StepKind.OPTIMIZE, StepKind.MEASURE_AFTER, StepKind.FINISH),
+            Plan.steps(all)
+        )
+        assertEquals(listOf(StepKind.FINISH), Plan.steps(setOf(Change.MEASURE, Change.TURN_OFF)))
     }
 }

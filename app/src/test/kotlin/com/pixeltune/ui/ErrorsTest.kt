@@ -29,15 +29,21 @@ class ErrorsTest {
 
     @Test
     fun `a phone that runs no commands says so, with what each way did`() {
-        val t = RemoteAdb.NoCommands(listOf("shell: The phone didn't answer within 8 seconds", "exec: The phone didn't answer within 8 seconds"))
+        val t = RemoteAdb.NoCommands(listOf("The phone didn't answer within 8 seconds"))
         val text = Errors.explain(AppViewModel.READING_SELF, t)
         assertTrue(text, text.startsWith("Connected, but this phone won't run any commands"))
-        assertTrue(text, text.contains("exec:"))
+        assertTrue(text, text.contains("within 8 seconds"))
     }
 
     @Test
     fun `stopping partway names where`() {
         val text = Errors.explain(AppViewModel.READING_SELF, AppViewModel.StoppedAnswering(listOf("Battery", "Temperature")))
         assertTrue(text, text.contains("(at battery, temperature)"))
+    }
+
+    @Test
+    fun `the log names each error and what caused it`() {
+        val t = IOException("Connection failed", javax.net.ssl.SSLException("bad_certificate"))
+        assertTrue(Errors.describe(t), Errors.describe(t) == "IOException: Connection failed ← SSLException: bad_certificate")
     }
 }

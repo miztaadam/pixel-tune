@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.pixeltune.tune.LaunchTimes
+import com.pixeltune.tune.Plan
 import com.pixeltune.tune.Afterwards
 import com.pixeltune.tune.Change
 import com.pixeltune.tune.Estimates
@@ -138,7 +140,15 @@ fun RunContent(run: RunState, onStop: () -> Unit = {}) {
 
 /** The summary: what changed, what the phone is still doing, and what's left to do by hand. */
 @Composable
-fun DoneContent(run: RunState, tips: List<ManualTip>, onNext: () -> Unit = {}) {
+fun DoneContent(
+    run: RunState,
+    tips: List<ManualTip>,
+    onNext: () -> Unit = {},
+    onCopyDetails: () -> Unit = {},
+    onTip: ((ManualTip) -> Unit)? = null,
+    reminderOn: Boolean = false,
+    onReminder: ((Boolean) -> Unit)? = null
+) {
     val failed = run.steps.count { it.status == StepStatus.FAILED }
     val skipped = run.steps.count { it.status == StepStatus.SKIPPED }
     val handedOff = run.steps.any { it.kind == StepKind.OPTIMIZE && it.status == StepStatus.HANDED_OFF }
@@ -159,13 +169,16 @@ fun DoneContent(run: RunState, tips: List<ManualTip>, onNext: () -> Unit = {}) {
             modifier = Modifier.entrance()
         )
         Spacer(Modifier.height(4.dp))
-        val made = run.steps.count { it.status == StepStatus.DONE && it.kind != StepKind.FINISH }
+        // Only what changed something counts: not timing, finishing up, or caches already small.
+        val made = run.steps.count { it.changed }
+        val checked = run.steps.count { it.status == StepStatus.DONE && it.kind in Plan.SPEED_STEPS }
         Text(
             buildString {
                 append(
-                    when (made) {
-                        0 -> "Nothing changed on ${run.deviceName}"
-                        1 -> "1 change made and checked on ${run.deviceName}"
+                    when {
+                        made == 0 && checked > 0 -> "${run.deviceName} was already in good shape: nothing needed changing"
+                        made == 0 -> "Nothing changed on ${run.deviceName}"
+                        made == 1 -> "1 change made and checked on ${run.deviceName}"
                         else -> "$made changes made and checked on ${run.deviceName}"
                     }
                 )
@@ -199,6 +212,8 @@ fun DoneContent(run: RunState, tips: List<ManualTip>, onNext: () -> Unit = {}) {
         )
     }
 
+    run.speed?.let { SpeedCard(it) }
+
     SectionLabel("What happened")
     MidnightCard(padding = 0.dp) {
         run.steps.forEachIndexed { i, step ->
@@ -209,16 +224,18 @@ fun DoneContent(run: RunState, tips: List<ManualTip>, onNext: () -> Unit = {}) {
 
     if (tips.isNotEmpty()) {
         SectionLabel("On the phone itself")
+        val canOpen = run.self || run.connected
         tips.forEach { tip ->
-            MidnightCard {
-                Text(tip.title, style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(tip.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            TipCard(tip, onTip?.takeIf { canOpen }?.let { { it(tip) } }, if (run.self) null else "Open on the phone")
         }
     }
 
+    if (run.self && onReminder != null) ReminderCard(reminderOn, onReminder)
+
     Spacer(Modifier.height(4.dp))
+    if (failed > 0) {
+        SecondaryButton("Copy details", onCopyDetails, modifier = Modifier.entrance())
+    }
     Column(Modifier.entrance()) {
         PrimaryButton(
             when {
@@ -230,6 +247,38 @@ fun DoneContent(run: RunState, tips: List<ManualTip>, onNext: () -> Unit = {}) {
             big = true,
             sub = if (run.connected) "${if (run.self || !run.usb) "Wireless" else "USB"} debugging stays on, as you chose" else null
         )
+    }
+}
+
+/** How much faster apps open now, with each app's times. */
+@Composable
+fun SpeedCard(speed: LaunchTimes.Comparison) {
+    val color = when (speed.verdict) {
+        LaunchTimes.Verdict.FASTER -> Midnight.ReadyGreen
+        LaunchTimes.Verdict.SAME -> MaterialTheme.colorScheme.onSurface
+        LaunchTimes.Verdict.SLOWER -> Midnight.WarningAmber
+    }
+    SectionLabel("Speed")
+    MidnightCard(modifier = Modifier.entrance()) {
+        Text(LaunchTimes.headline(speed), style = MaterialTheme.typography.titleLarge, color = color)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            LaunchTimes.explanation(speed),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(14.dp))
+        speed.apps.forEachIndexed { i, app ->
+            if (i > 0) HairDivider(Modifier.padding(vertical = 10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(app.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(
+                    "${LaunchTimes.seconds(app.beforeMs)}  →  ${LaunchTimes.seconds(app.afterMs)}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -323,7 +372,7 @@ private fun OptimizeProgress(run: RunState) {
     val elapsed = job.elapsedSeconds(now)
     val estimate = run.estimate
     Text(
-        "${Estimates.elapsed(elapsed)} so far" + (estimate?.let { " · usually ${it.text}" } ?: ""),
+        "${Estimates.elapsed(elapsed)} so far" + (estimate?.let { " · ${it.basis}" } ?: ""),
         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 3.dp)

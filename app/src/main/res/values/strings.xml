@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">aTuneup</string>
+    <string name="tile_label">Tune up</string>
 </resources>

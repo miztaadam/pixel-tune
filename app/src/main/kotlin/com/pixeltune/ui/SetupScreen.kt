@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixeltune.adb.FoundService
 import com.pixeltune.tune.Brand
+import com.pixeltune.tune.TuneUp
 
 /** One phone on the network, with whichever of its services were found. */
 data class FoundPhone(val host: String, val serial: String?, val pairing: FoundService?, val connect: FoundService?)
@@ -77,6 +78,8 @@ fun SetupContent(
     onStartSelfPairing: () -> Unit = {},
     onPairSelf: (String) -> Unit = {},
     onConnectSelf: () -> Unit = {},
+    onClearHistory: () -> Unit = {},
+    onReminder: (Boolean) -> Unit = {},
     preview: Boolean = false
 ) {
     var pairTarget by remember { mutableStateOf<FoundPhone?>(null) }
@@ -104,6 +107,12 @@ fun SetupContent(
                 OtherPhone(state, idle, onConnectUsb, needsNetworkPermission, onAllowNetwork, onWifiOpened, onConnect, onPair, onConnectManual) { pairTarget = it }
             }
         }
+    }
+
+    if (state.history.isNotEmpty()) PastTuneUps(state.history, onClearHistory)
+    // Once this phone has been tuned, or the reminder is on, it can be switched here too.
+    if (state.target == Target.SELF && (state.reminderOn || state.history.any { it.self })) {
+        ReminderCard(state.reminderOn, onReminder)
     }
 
     pairTarget?.let { phone ->
@@ -377,6 +386,65 @@ private fun NetworkPermissionCard(onAllow: () -> Unit) {
         )
         Spacer(Modifier.height(14.dp))
         PrimaryButton("Allow", onAllow)
+    }
+}
+
+/** Past tune-ups, newest first: folded away until opened. */
+@Composable
+private fun PastTuneUps(history: List<TuneUp>, onClear: () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    MidnightCard {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Past tune-ups", style = MaterialTheme.typography.titleMedium)
+                val last = history.first()
+                Text(
+                    "Last: ${last.deviceName}, ${Format.ago(last.atMs).replaceFirstChar { it.lowercase() }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Chevron(open)
+        }
+        if (open) {
+            Spacer(Modifier.height(10.dp))
+            history.forEach { t ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            t.deviceName + if (t.self) " (this phone)" else "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            Format.ago(t.atMs),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        t.summary(Format::size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            TextButton(onClick = { confirmClear = true }) { Text("Clear history") }
+        }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Clear history?") },
+            text = { Text("aTuneup forgets past tune-ups, and goes back to rough guesses for how long optimizing takes.") },
+            confirmButton = { TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear") } },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+        )
     }
 }
 

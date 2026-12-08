@@ -32,6 +32,14 @@ object Probe {
         part("Settings tool", "hassettings", "[ -x /system/bin/settings ] && echo yes"),
         part("Storage", "df", "df -k /data 2>/dev/null || df /data"),
         part("Battery", "battery", "dumpsys battery"),
+        // Where the phone lets the shell read them: how much the battery holds now, and new.
+        part(
+            "Battery wear", "wear",
+            "b=/sys/class/power_supply/battery",
+            "echo full=$(cat ${'$'}b/charge_full 2>/dev/null)",
+            "echo design=$(cat ${'$'}b/charge_full_design 2>/dev/null)",
+            "echo cycles=$(cat ${'$'}b/cycle_count 2>/dev/null)"
+        ),
         part("Temperature", "thermal", "dumpsys thermalservice 2>/dev/null"),
         part("Memory", "meminfo", "cat /proc/meminfo"),
         part("Last restart", "uptime", "cat /proc/uptime"),
@@ -98,7 +106,7 @@ object Probe {
             batteryHealth = field(battery, "health")?.toIntOrNull()?.let(::batteryHealthName),
             batteryCycles = battery.firstNotNullOfOrNull {
                 Regex("cycle.?count[:=]\\s*(\\d+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.toIntOrNull()
-            },
+            } ?: wear(s["wear"].orEmpty(), "cycles")?.toInt()?.takeIf { it > 0 },
             thermalStatus = s["thermal"].orEmpty().firstNotNullOfOrNull {
                 Regex("Thermal Status:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull()
             },
@@ -108,7 +116,8 @@ object Probe {
                 // Kernels before 3.14 have no MemAvailable: free plus reclaimable cache is close.
                 ?: (meminfoKb(meminfo, "MemFree") + meminfoKb(meminfo, "Cached") + meminfoKb(meminfo, "Buffers")),
             uptimeSeconds = s["uptime"].orEmpty().firstOrNull()?.trim()?.substringBefore(' ')
-                ?.toDoubleOrNull()?.toLong() ?: 0L
+                ?.toDoubleOrNull()?.toLong() ?: 0L,
+            batteryCapacityPercent = batteryCapacity(wear(s["wear"].orEmpty(), "full"), wear(s["wear"].orEmpty(), "design"))
         )
 
         val anim = s["anim"].orEmpty()
@@ -223,6 +232,16 @@ object Probe {
             val value = Regex("mValue=(-?[0-9.]+)").find(line)?.groupValues?.get(1)?.toFloatOrNull()
             if (type == 3 && value != null && value > -50f) value else null
         }.maxOrNull()
+
+    private fun wear(lines: List<String>, key: String): Long? =
+        lines.firstOrNull { it.trim().startsWith("$key=") }?.trim()?.removePrefix("$key=")?.trim()?.toLongOrNull()
+
+    /** How much the battery holds compared with new, in percent; null where unknown or implausible. */
+    internal fun batteryCapacity(full: Long?, design: Long?): Int? {
+        if (full == null || design == null || full <= 0 || design <= 0) return null
+        val percent = (full * 100 / design).toInt()
+        return percent.takeIf { it in 30..110 }?.coerceAtMost(100)
+    }
 
     internal fun batteryHealthName(code: Int): String = when (code) {
         2 -> "Good"

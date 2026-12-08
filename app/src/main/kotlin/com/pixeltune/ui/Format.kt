@@ -30,6 +30,20 @@ object Format {
         SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(epochSeconds * 1000))
 
     /** "2026-11-05" → "5 Nov 2026". */
+    /** "Today", "Yesterday", "5 days ago", or the date for anything older than a fortnight. */
+    fun ago(atMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+        val zone = java.time.ZoneId.systemDefault()
+        val then = java.time.Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
+        val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val days = java.time.temporal.ChronoUnit.DAYS.between(then, today)
+        return when {
+            days <= 0 -> "Today"
+            days == 1L -> "Yesterday"
+            days < 14 -> "$days days ago"
+            else -> date(atMs / 1000)
+        }
+    }
+
     fun patch(patch: String): String = runCatching {
         val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(patch) ?: return patch
         SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(parsed)
@@ -47,6 +61,11 @@ object Format {
 }
 
 object Errors {
+    /** The error and what caused it, with their types, for the log: "IOException: x ← SSLException: y". */
+    fun describe(t: Throwable): String = generateSequence(t) { it.cause?.takeIf { c -> c !== it } }
+        .take(4)
+        .joinToString(" ← ") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+
     fun explain(action: String, t: Throwable): String {
         val text = (t.message ?: t.javaClass.simpleName)
         if (t is AppViewModel.BlockedByPhone) return t.brand.blockedFix
@@ -63,7 +82,7 @@ object Errors {
                 "off and on again, then tap Connect."
         }
         if (action.contains("this phone")) {
-            if (t is io.github.muntashirakon.adb.AdbPairingRequiredException || text.contains("pair", true)) {
+            if (t is RemoteAdb.PairingNeeded || t is io.github.muntashirakon.adb.AdbPairingRequiredException || text.contains("pair", true)) {
                 return "This phone has forgotten aTuneup's pairing. Pair again: step 4."
             }
             return "Couldn't connect to this phone's Wireless debugging ($text). Check it's still on: it turns " +

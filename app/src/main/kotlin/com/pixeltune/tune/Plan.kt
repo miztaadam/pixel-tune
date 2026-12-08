@@ -4,7 +4,7 @@ package com.pixeltune.tune
  * The list of changes aTuneup offers for one phone, and the order they run in. Pure, so what's
  * offered and what's switched on by default can be unit tested.
  */
-enum class Change { ANIMATIONS, REFRESH, CACHES, OPTIMIZE, RESTART, TURN_OFF }
+enum class Change { ANIMATIONS, REFRESH, CACHES, OPTIMIZE, MEASURE, RESTART, TURN_OFF }
 
 /** One switch on the plan screen. */
 data class Option(
@@ -22,10 +22,24 @@ data class Option(
 )
 
 /** Something that can't be done over the cable, but the owner can do on the phone itself. */
-data class ManualTip(val title: String, val body: String)
+data class ManualTip(val title: String, val body: String, val shortcut: TipShortcut? = null)
+
+/** A settings screen a tip can open straight away, by its intent action. */
+enum class TipShortcut(val label: String, val action: String) {
+    DISPLAY("Display settings", "android.settings.DISPLAY_SETTINGS");
+
+    /** Opens it on another phone, from its shell. */
+    val command: String get() = "am start -a $action"
+}
 
 /** Steps the run screen works through, in order. */
-enum class StepKind { ANIMATIONS, REFRESH, CACHES, OPTIMIZE, FINISH }
+enum class StepKind {
+    /** Times apps opening first, to compare with afterwards. */
+    MEASURE_BEFORE,
+    ANIMATIONS, REFRESH, CACHES, OPTIMIZE,
+    MEASURE_AFTER,
+    FINISH
+}
 
 object Plan {
 
@@ -33,7 +47,8 @@ object Plan {
     const val LONG_UPTIME_SECONDS = 7 * 86_400L
 
     /** [self]: tuning the phone the app runs on, over its own wireless debugging. */
-    fun options(s: Snapshot, usb: Boolean, self: Boolean = false): List<Option> = buildList {
+    /** [lastOptimizeSeconds]: how long optimizing took on this phone last time, if known. */
+    fun options(s: Snapshot, usb: Boolean, self: Boolean = false, lastOptimizeSeconds: Long? = null): List<Option> = buildList {
         val t = s.settings
         if (Capabilities.animations(s) == Support.Available) {
             val done = (t.animationScale ?: 1f) == 0.5f
@@ -65,17 +80,26 @@ object Plan {
             )
         )
         if (Capabilities.optimize(s) == Support.Available) {
-            val estimate = estimate(s)
+            val estimate = estimate(s, lastOptimizeSeconds = lastOptimizeSeconds)
             add(
                 Option(
                     Change.OPTIMIZE, "Optimize apps",
                     "Does the tune-up Android saves for overnight charging, so apps open faster. " +
                         if (self) "Runs by itself: you can close aTuneup once it has started."
                         else "Runs on the phone by itself: you can unplug once it has started.",
-                    "${estimate.text} on the phone", recommended = true
+                    "${estimate.text} on the phone" + (estimate.lastTimeSeconds?.let { " (${estimate.basis})" } ?: ""),
+                    recommended = true
                 )
             )
         }
+        add(
+            Option(
+                Change.MEASURE, "Time the speed-up",
+                "Closes and reopens a few apps, like Chrome and YouTube, before and after, to show the difference. " +
+                    "They flash up on the screen for a moment." + if (self) " aTuneup comes back by itself." else "",
+                "About 30 seconds", recommended = true
+            )
+        )
         add(
             Option(
                 Change.RESTART, "Restart at the end",
@@ -106,12 +130,22 @@ object Plan {
 
     /** The steps to run for these choices. Finishing up always comes last, and only once. */
     fun steps(chosen: Set<Change>): List<StepKind> = buildList {
+        // Timing only means something around a change that could make a difference.
+        val measure = Change.MEASURE in chosen && chosen.any { it in SPEED_CHANGES }
+        if (measure) add(StepKind.MEASURE_BEFORE)
         if (Change.ANIMATIONS in chosen) add(StepKind.ANIMATIONS)
         if (Change.REFRESH in chosen) add(StepKind.REFRESH)
         if (Change.CACHES in chosen) add(StepKind.CACHES)
         if (Change.OPTIMIZE in chosen) add(StepKind.OPTIMIZE)
+        if (measure) add(StepKind.MEASURE_AFTER)
         if (Change.RESTART in chosen || Change.TURN_OFF in chosen) add(StepKind.FINISH)
     }
+
+    /** Steps that change the phone, as opposed to timing it or finishing up. */
+    val SPEED_STEPS = setOf(StepKind.ANIMATIONS, StepKind.REFRESH, StepKind.CACHES, StepKind.OPTIMIZE)
+
+    /** The changes that can change how fast apps open. */
+    val SPEED_CHANGES = setOf(Change.ANIMATIONS, Change.REFRESH, Change.CACHES, Change.OPTIMIZE)
 
     /** What the phone does by itself once optimizing finishes. */
     fun afterwards(chosen: Set<Change>): Afterwards = when {
@@ -121,6 +155,8 @@ object Plan {
     }
 
     fun stepTitle(kind: StepKind, s: Snapshot, chosen: Set<Change>, self: Boolean = false): String = when (kind) {
+        StepKind.MEASURE_BEFORE -> "Time apps opening"
+        StepKind.MEASURE_AFTER -> "Time them again"
         StepKind.ANIMATIONS -> "Faster animations"
         StepKind.REFRESH -> "Always ${s.settings.maxRefreshRate.toInt()} Hz"
         StepKind.CACHES -> "Clear app caches"
@@ -138,7 +174,8 @@ object Plan {
             is Support.OnThePhone -> add(
                 ManualTip(
                     "Smoother screen (${s.settings.maxRefreshRate.toInt()} Hz)",
-                    "This phone keeps its own setting for it: ${r.steps}."
+                    "This phone keeps its own setting for it: ${r.steps}.",
+                    TipShortcut.DISPLAY
                 )
             )
             else -> Unit
@@ -155,7 +192,13 @@ object Plan {
     }
 
     /** How long optimizing should take on this phone. */
-    fun estimate(s: Snapshot, nowSeconds: Long = System.currentTimeMillis() / 1000): Estimates.Minutes {
+    fun estimate(
+        s: Snapshot,
+        nowSeconds: Long = System.currentTimeMillis() / 1000,
+        lastOptimizeSeconds: Long? = null
+    ): Estimates.Minutes {
+        // How it went last time on this phone beats any rule of thumb.
+        if (lastOptimizeSeconds != null && lastOptimizeSeconds > 0) return Estimates.fromLastTime(lastOptimizeSeconds)
         val ageDays = if (s.device.buildDateUtc > 0) (nowSeconds - s.device.buildDateUtc) / 86_400 else Long.MAX_VALUE
         return Estimates.optimize(s.apps.user, recentUpdate = ageDays < 45)
     }

@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
 import com.pixeltune.tune.Change
 import com.pixeltune.tune.Plan
+import com.pixeltune.tune.TuneUp
 import com.pixeltune.tune.StepKind
 import com.pixeltune.tune.Afterwards
 import com.pixeltune.tune.AppCounts
@@ -44,7 +45,8 @@ class ScreensScreenshotTest(private val screen: String) {
         Health(
             storageTotalKb = 117_081_612, storageFreeKb = 9_958_156, batteryLevel = 76, batteryTempC = 31.2f,
             batteryHealth = "Good", batteryCycles = 211, thermalStatus = 0, skinTempC = 33.4f,
-            memTotalKb = 11_797_752, memAvailableKb = 3_120_044, uptimeSeconds = 19 * 86_400L
+            memTotalKb = 11_797_752, memAvailableKb = 3_120_044, uptimeSeconds = 19 * 86_400L,
+            batteryCapacityPercent = 87
         ),
         TuneSettings(null, null, null, 120f, null, 120f),
         apps = AppCounts(84, 412)
@@ -81,7 +83,12 @@ class ScreensScreenshotTest(private val screen: String) {
     )
 
     private fun steps(vararg s: Pair<StepKind, StepStatus>, details: Map<StepKind, String> = emptyMap()) =
-        s.map { (k, st) -> RunStep(k, Plan.stepTitle(k, snapshot, setOf(Change.RESTART)), st, details[k]) }
+        s.map { (k, st) -> RunStep(k, Plan.stepTitle(k, snapshot, setOf(Change.RESTART)), st, details[k], changed = st == StepStatus.DONE && k in Plan.SPEED_STEPS) }
+
+    private val history = listOf(
+        TuneUp(System.currentTimeMillis() - 33 * 86_400_000L, "Pixel 8 Pro", "39071FDJH00ABC", true, 3, 0, 2_500_000, 420, 0.21f),
+        TuneUp(System.currentTimeMillis() - 70 * 86_400_000L, "Galaxy S9", "6d1a2b3c", false, 4, 1, 900_000, null, null)
+    )
 
     @Composable
     private fun Content() {
@@ -91,7 +98,7 @@ class ScreensScreenshotTest(private val screen: String) {
                 onPair = { _, _, _, _ -> }, onConnect = {}, onConnectManual = { _, _ -> }
             )
             "self" -> SetupContent(
-                state = UiState(target = Target.SELF, self = SelfStatus.READY, selfPaired = false),
+                state = UiState(target = Target.SELF, self = SelfStatus.READY, selfPaired = false, history = history, reminderOn = true),
                 onPair = { _, _, _, _ -> }, onConnect = {}, onConnectManual = { _, _ -> }, preview = true
             )
             "selfplan" -> PlanContent(UiState(phase = Phase.CONNECTED, link = Link.SELF, snapshot = tuned), tuned)
@@ -130,8 +137,10 @@ class ScreensScreenshotTest(private val screen: String) {
                 DoneContent(
                     RunState(
                         steps = steps(
+                            StepKind.MEASURE_BEFORE to StepStatus.DONE,
                             StepKind.ANIMATIONS to StepStatus.DONE, StepKind.REFRESH to StepStatus.DONE,
                             StepKind.CACHES to StepStatus.DONE, StepKind.OPTIMIZE to StepStatus.DONE,
+                            StepKind.MEASURE_AFTER to StepStatus.DONE,
                             StepKind.FINISH to StepStatus.DONE,
                             details = mapOf(
                                 StepKind.ANIMATIONS to "Checked: windows, transitions and animations all run at 0.5×.",
@@ -142,10 +151,15 @@ class ScreensScreenshotTest(private val screen: String) {
                             )
                         ),
                         chosen = setOf(Change.ANIMATIONS, Change.REFRESH, Change.CACHES, Change.OPTIMIZE, Change.RESTART),
-                        deviceName = "Pixel 8 Pro", usb = true, startedAtMs = now - 9 * 60_000, finishedAtMs = now,
-                        finished = true, connected = false
+                        deviceName = "Pixel 8 Pro", usb = false, self = true, startedAtMs = now - 9 * 60_000, finishedAtMs = now,
+                        finished = true, connected = false,
+                        launchBefore = mapOf("com.android.chrome" to 1240, "com.google.android.youtube" to 980, "com.google.android.gm" to 760),
+                        launchAfter = mapOf("com.android.chrome" to 910, "com.google.android.youtube" to 800, "com.google.android.gm" to 610)
                     ),
-                    tips = emptyList()
+                    tips = Plan.tips(snapshot.copy(device = snapshot.device.copy(manufacturer = "OPPO", brandName = "oppo"))),
+                    onTip = {},
+                    reminderOn = true,
+                    onReminder = {}
                 )
             }
         }

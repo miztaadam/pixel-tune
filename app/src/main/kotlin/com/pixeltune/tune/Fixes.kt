@@ -37,6 +37,15 @@ object Fixes {
     /** How long the phone waits after optimizing before restarting, so a connected phone sees it finish. */
     const val FINISH_PAUSE_SECONDS = 8
 
+    /**
+     * The pause when aTuneup is timing apps afterwards: long enough for it to notice optimizing
+     * has finished and cancel the phone's own finish with [cancelAfterwards], then do it itself.
+     */
+    const val FINISH_PAUSE_WHEN_TIMING = 20
+
+    /** Stops the phone finishing up by itself after optimizing; aTuneup will do it instead. */
+    fun cancelAfterwards(dir: String = WORK_DIR) = "rm -f $dir/after; echo cancelled"
+
     /** Where aTuneup keeps its files on the other phone. The shell user can write here. */
     const val WORK_DIR = "/data/local/tmp/pixeltune"
 

@@ -33,6 +33,8 @@ import com.pixeltune.tune.Brand
 import com.pixeltune.tune.Change
 import com.pixeltune.tune.Option
 import com.pixeltune.tune.OptimizeJob
+import com.pixeltune.tune.History
+import com.pixeltune.tune.ManualTip
 import com.pixeltune.tune.Plan
 import com.pixeltune.tune.Snapshot
 
@@ -52,13 +54,15 @@ fun PlanContent(
     onStart: (Set<Change>) -> Unit = {},
     onDisconnect: () -> Unit = {},
     onUndo: () -> Unit = {},
-    initialChoice: Set<Change>? = null
+    initialChoice: Set<Change>? = null,
+    onTip: ((ManualTip) -> Unit)? = null
 ) {
     val usb = state.link == Link.USB
     val self = state.link == Link.SELF
     val idle = state.busy == null
     val d = snapshot.device
-    val baseOptions = remember(snapshot, usb, self) { Plan.options(snapshot, usb, self) }
+    val lastOptimize = remember(state.history, d) { History.lastOptimizeSeconds(state.history, History.keyFor(d)) }
+    val baseOptions = remember(snapshot, usb, self, lastOptimize) { Plan.options(snapshot, usb, self, lastOptimize) }
     var chosen by rememberSaveable(d.serial, stateSaver = ChoiceSaver) {
         mutableStateOf(initialChoice ?: Plan.defaults(baseOptions))
     }
@@ -121,11 +125,7 @@ fun PlanContent(
     if (tips.isNotEmpty()) {
         SectionLabel("Good to know")
         tips.forEach { tip ->
-            MidnightCard {
-                Text(tip.title, style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(tip.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            TipCard(tip, onTip?.let { { it(tip) } }, if (self) null else "Open on the phone")
         }
     }
 
@@ -217,8 +217,10 @@ private fun HealthCard(snapshot: Snapshot) {
             else -> Level.GOOD
         }
         val battery = h.batteryLevel
+        val worn = h.batteryCapacityPercent?.let { it < 80 } == true
         val batteryLevel = when {
             h.batteryHealth != null && h.batteryHealth != "Good" -> Level.BAD
+            worn -> Level.BAD
             battery != null && battery < 20 -> Level.WARN
             else -> Level.GOOD
         }
@@ -262,6 +264,20 @@ private fun HealthCard(snapshot: Snapshot) {
             if (hz > 60.5f) "Up to ${hz.toInt()} Hz" + if (snapshot.settings.alwaysMaxRefresh) ", always" else ""
             else "60 Hz"
         )
+        if (h.batteryCapacityPercent != null || h.batteryCycles != null) {
+            HealthLine(
+                when {
+                    worn -> Level.BAD
+                    (h.batteryCapacityPercent ?: 100) < 90 -> Level.WARN
+                    else -> Level.GOOD
+                },
+                "Battery wear",
+                listOfNotNull(
+                    h.batteryCapacityPercent?.let { "holds $it% of new" },
+                    h.batteryCycles?.let { if (it == 1) "1 charge" else "$it charges" }
+                ).joinToString(" · ").replaceFirstChar { it.uppercase() }
+            )
+        }
         val longUp = h.uptimeSeconds > Plan.LONG_UPTIME_SECONDS
         HealthLine(if (longUp) Level.WARN else Level.GOOD, "Last restart", "${Format.duration(h.uptimeSeconds)} ago")
         if (d.buildDateUtc > 0) {
