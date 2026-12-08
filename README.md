@@ -118,6 +118,9 @@ enter the code in aTuneup. Both phones must be on the same network.
 The tests run the ADB client against a stand-in phone, check its wire format against
 libadb-android, and run the phone-side optimize script in a real shell with stubbed commands.
 Nothing here has a real phone attached, so connection problems on real hardware show up only there.
+A plain JVM also doesn't enforce Android's rule against network use on the main thread (that's how
+1.6.0 shipped a self tune-up that couldn't connect), so `TlsConnectionTest` checks it with a
+stand-in "main" thread.
 
 ## Releasing
 
@@ -143,5 +146,11 @@ git push origin v1.2.0
 ```
 
 The workflow stops if the tag doesn't match `versionName` or a secret is missing.
+
+**Keep `pixeltune.jks` and its passwords backed up** somewhere other than the machine that made it,
+such as a password manager. Android only installs an update signed with the same key. The original
+key was lost after 1.6.0, so 1.6.1 is signed with a new one (certificate SHA-256 starting
+`841238f1`), and everyone had to uninstall 1.6.0 first, losing aTuneup's pairing. Losing this key
+would mean doing that again.
 
 Fonts (Inter Black and JetBrains Mono) are under the SIL Open Font License, see `app/src/main/assets/licenses/fonts-OFL.txt`.
