@@ -713,7 +713,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             val out = shell(Fixes.startOptimize(afterwards = afterwards, wirelessOnly = link == Link.SELF))
             if (!out.contains("launched")) error("The phone didn't start it: ${out.trim().take(200)}")
-            withTimeoutOrNull(10_000) {
+            withTimeoutOrNull(20_000) {
                 var started: OptimizeJob? = null
                 while (started == null) {
                     delay(700)
@@ -819,8 +819,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun explainStep(kind: StepKind, t: Throwable): String = when {
         t is BlockedByPhone -> t.brand.blockedFix
-        kind == StepKind.OPTIMIZE -> "It didn't start on the phone (${t.message ?: "no answer"})."
-        else -> t.message ?: "It didn't work."
+        kind == StepKind.OPTIMIZE -> "It didn't start on the phone (${t.message ?: t.javaClass.simpleName})."
+        else -> t.message ?: "It didn't work (${t.javaClass.simpleName})."
     }
 
     private fun setStep(kind: StepKind, status: StepStatus, detail: String?) = _state.update { s ->

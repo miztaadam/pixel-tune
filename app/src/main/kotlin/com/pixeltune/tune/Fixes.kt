@@ -92,7 +92,11 @@ object Fixes {
             "cat > $dir/optimize.sh <<'PIXELTUNE_EOF'\n" + optimizeScript(dir, pauseSeconds).trimEnd() + "\nPIXELTUNE_EOF\n" +
             "if command -v setsid >/dev/null 2>&1; then setsid $run " +
             "elif command -v nohup >/dev/null 2>&1; then nohup $run " +
-            "else $run fi; echo launched"
+            "else $run fi; " +
+            // Wait until the script has started (and ignores hang-ups) before this shell ends:
+            // a phone tuning itself closes the connection fast enough to cut it off otherwise.
+            "i=0; while [ ! -s $dir/status ] && [ ${'$'}i -lt 50 ]; do sleep 0.1 2>/dev/null || sleep 1; i=${'$'}((i+1)); done; " +
+            "if [ -s $dir/status ]; then echo launched; else echo 'not started:'; ls $dir 2>&1; fi"
     }
 
     /**

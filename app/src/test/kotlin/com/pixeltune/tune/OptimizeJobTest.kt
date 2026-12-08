@@ -74,6 +74,8 @@ class OptimizeJobTest {
         assertTrue(sh(Fixes.startOptimize(work, pauseSeconds = 0)).contains("launched"))
         // Starting returns at once: the work happens after this connection could close.
         assertTrue(System.nanoTime() - started < 1_500_000_000L)
+        // But not before the script has started, so closing the connection can't cut it off.
+        assertTrue(File(work, "status").readText().startsWith("started "))
 
         val running = waitFor(OptimizeJob.State.RUNNING)
         assertTrue(running.alive)

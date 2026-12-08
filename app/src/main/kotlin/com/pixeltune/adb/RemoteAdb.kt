@@ -47,7 +47,7 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
             // Also drops a half-made connection left by an earlier attempt that timed out.
             runCatching { disconnect() }
             service = SHELL
-            connect(host, port)
+            interruptibly { connect(host, port) }
         }
 
     /**
@@ -87,7 +87,7 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
         val marker = ShellOutput.newMarker()
         val destination = service + ShellOutput.withMarker(command, marker)
         val read = {
-            openStream(destination).use { stream -> ShellOutput.readUntil(stream.openInputStream(), marker) }
+            interruptibly { openStream(destination).use { stream -> ShellOutput.readUntil(stream.openInputStream(), marker) } }
         }
         return if (timeoutMs == null) runInterruptible(Dispatchers.IO) { read() }
         else bounded("The phone", timeoutMs, hangUpOnTimeout) { read() }
@@ -107,6 +107,17 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
             }
             throw t
         }
+    }
+
+    /**
+     * libadb turns an interrupted wait into an IOException with no message. Turned back into an
+     * interruption, it reads as the timeout or cancellation it is, not as an unexplained error.
+     */
+    private fun <T> interruptibly(block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        if (e.cause is InterruptedException || Thread.currentThread().isInterrupted) throw InterruptedException().apply { initCause(e) }
+        throw e
     }
 
     /** The phone stopped answering part-way, and was hung up on. */
