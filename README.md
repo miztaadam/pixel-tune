@@ -3,10 +3,21 @@
 Speeds up an Android phone: someone else's, from yours, or your own. To tune another phone,
 connect it with a USB cable (or over Wi-Fi on Android 11+). To tune your own, aTuneup connects to
 the phone's own Wireless debugging. Either way it checks the phone's health and applies speed
-fixes, each one checked on the phone. (It was called aTuneup; it installs over that.)
+fixes, each one checked on the phone. (It used to be called Pixel Tune.)
 
 Under the hood it is an ADB client: the same thing a computer uses for USB or wireless debugging,
 running on a phone instead.
+
+## Install
+
+aTuneup isn't on the Play Store. Download the latest `aTuneup-x.y.z.apk` from
+[Releases](https://github.com/miztaadam/pixel-tune/releases/latest) on your phone, open it, and
+allow installing from that app when asked. The phone running aTuneup needs Android 11 or newer;
+the phone being tuned can be much older (see the table below).
+
+Each release lists the APK's SHA-256 and its signing certificate, so you can check you have the
+real one. Updates install over 1.6.1 and later. If you have 1.6.0 or older, uninstall it first:
+1.6.1 is signed with a new key.
 
 ## What it does
 
@@ -103,7 +114,7 @@ enter the code in aTuneup. Both phones must be on the same network.
 - `remind/`: the monthly reminder and the Quick Settings tile.
 - `tune/`: what's offered and in what order (`Plan.kt`), the shell commands for each change, the
   health probe and its parser, time estimates, and the saved original settings.
-- `ui/`: Jetpack Compose screens in Apods' Midnight theme, with its motion: staggered entrances,
+- `ui/`: Jetpack Compose screens in the Midnight theme (shared with Apods, another AppsbyAdam app), with its motion: staggered entrances,
   springy presses with haptics, filling ring gauges and self-drawing ticks. With the phone's
   animations off, everything snaps into place instead.
 
@@ -112,8 +123,12 @@ enter the code in aTuneup. Both phones must be on the same network.
 ```sh
 ./gradlew :app:testDebugUnitTest                 # unit tests
 ./gradlew :app:testDebugUnitTest -Pscreenshots   # also renders screens to app/build/outputs/screenshots
+./gradlew :app:assembleDebug                     # an installable build, no signing key needed
 ./gradlew :app:assembleRelease                   # needs keystore.properties, see below
 ```
+
+A build you make yourself is signed with a different key from the official releases, so Android
+won't install it over them (or them over it).
 
 The tests run the ADB client against a stand-in phone, check its wire format against
 libadb-android, and run the phone-side optimize script in a real shell with stubbed commands.
@@ -153,4 +168,8 @@ key was lost after 1.6.0, so 1.6.1 is signed with a new one (certificate SHA-256
 `841238f1`), and everyone had to uninstall 1.6.0 first, losing aTuneup's pairing. Losing this key
 would mean doing that again.
 
-Fonts (Inter Black and JetBrains Mono) are under the SIL Open Font License, see `app/src/main/assets/licenses/fonts-OFL.txt`.
+## Licence
+
+aTuneup is under the [MIT License](LICENSE). It includes open-source libraries and fonts under
+their own licences (Apache-2.0, the Bouncy Castle Licence and the SIL Open Font License): see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
