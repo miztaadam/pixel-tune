@@ -1,5 +1,6 @@
 package com.pixeltune.adb
 
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -23,6 +24,8 @@ import java.security.PublicKey
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
 import java.util.Date
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.KeyManagerFactory
@@ -140,10 +143,10 @@ class TlsConnectionTest {
         }
     }
 
-    private fun client(): AdbClient {
-        val transport = TlsSocketTransport.open(server.inetAddress.hostAddress!!, server.localPort, ours.private, ourCert, 5_000)
-        return AdbClient(transport, ours.private, ourCert.publicKey as RSAPublicKey)
-    }
+    private fun transport() =
+        TlsSocketTransport.open(server.inetAddress.hostAddress!!, server.localPort, ours.private, ourCert, 5_000)
+
+    private fun client(): AdbClient = AdbClient(transport(), ours.private, ourCert.publicKey as RSAPublicKey)
 
     @Test
     fun `switches to TLS with this phone's certificate and runs commands`() = runBlocking {
@@ -157,6 +160,39 @@ class TlsConnectionTest {
         repeat(25) { i -> assertEquals("ran: part $i\n", adb.shell("part $i", 5_000)) }
         assertEquals("$big\n", adb.shell("big", 10_000))
         adb.close()
+    }
+
+    /**
+     * Stands in for Android's rule that the main thread may not use the network (it throws
+     * NetworkOnMainThreadException there; a plain JVM doesn't, which is how 1.6.0 shipped with it).
+     */
+    private class NoNetworkOn(private val forbidden: Thread, private val real: AdbClient.TlsTransport) :
+        AdbClient.TlsTransport {
+        private fun check(what: String) {
+            if (Thread.currentThread() === forbidden) throw IllegalStateException("$what on the main thread")
+        }
+        override fun write(bytes: ByteArray) { check("write"); real.write(bytes) }
+        override fun flush() { check("flush"); real.flush() }
+        override fun read(buffer: ByteArray): Int { check("read"); return real.read(buffer) }
+        override fun close() { check("close"); real.close() }
+        override fun startTls() { check("startTls"); real.startTls() }
+    }
+
+    @Test
+    fun `connecting and running commands from the main thread keeps the network off it`() {
+        fakeAdbd(paired = setOf(ours.public)) { command -> "ran: $command\n" }
+        val main = Executors.newSingleThreadExecutor { r -> Thread(r, "fake-main") }
+        try {
+            val mainThread = main.submit(Callable { Thread.currentThread() }).get()
+            val adb = AdbClient(NoNetworkOn(mainThread, transport()), ours.private, ourCert.publicKey as RSAPublicKey)
+            runBlocking(main.asCoroutineDispatcher()) {
+                assertTrue(adb.connect(5_000).contains("Fake"))
+                assertEquals("ran: echo aTuneup-ok\n", adb.shell("echo aTuneup-ok", 5_000))
+            }
+            adb.close()
+        } finally {
+            main.shutdownNow()
+        }
     }
 
     @Test

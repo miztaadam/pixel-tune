@@ -8,7 +8,9 @@ import com.pixeltune.adb.AdbWire.A_OPEN
 import com.pixeltune.adb.AdbWire.A_STLS
 import com.pixeltune.adb.AdbWire.A_WRTE
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -98,11 +100,14 @@ class AdbClient(
         val done = CompletableDeferred<Unit>()
     }
 
-    /** Connects and authenticates. Returns the phone's banner. */
-    suspend fun connect(timeoutMs: Long): String {
+    /**
+     * Connects and authenticates. Returns the phone's banner. Safe to call from the main thread:
+     * the socket is only written to on the IO dispatcher, as Android refuses network use on main.
+     */
+    suspend fun connect(timeoutMs: Long): String = withContext(Dispatchers.IO) {
         thread(name = "adb-reader", isDaemon = true) { readLoop() }
-        send(A_CNXN, AdbWire.VERSION, AdbWire.MAX_PAYLOAD, "host::\u0000".toByteArray())
-        return try {
+        try {
+            send(A_CNXN, AdbWire.VERSION, AdbWire.MAX_PAYLOAD, "host::\u0000".toByteArray())
             withTimeout(timeoutMs) { connected.await() }
         } catch (t: Throwable) {
             close()
@@ -110,8 +115,8 @@ class AdbClient(
         }
     }
 
-    /** Runs [command] in the phone's shell and returns everything it printed. */
-    suspend fun shell(command: String, timeoutMs: Long = 5 * 60_000L): String {
+    /** Runs [command] in the phone's shell and returns everything it printed. Safe on the main thread. */
+    suspend fun shell(command: String, timeoutMs: Long = 5 * 60_000L): String = withContext(Dispatchers.IO) {
         if (!isConnected) throw IOException("Not connected")
         val destination = "shell:$command\u0000".toByteArray()
         if (destination.size > maxData) throw IOException("Command too long for the phone (${destination.size} bytes)")
@@ -125,7 +130,7 @@ class AdbClient(
             if (stream.remoteId != 0) runCatching { send(A_CLSE, stream.localId, stream.remoteId) }
             throw TooSlow(timeoutMs, t)
         }
-        return synchronized(stream.output) { stream.output.toString(Charsets.UTF_8.name()) }
+        synchronized(stream.output) { stream.output.toString(Charsets.UTF_8.name()) }
     }
 
     fun close() {

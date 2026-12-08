@@ -46,10 +46,11 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
 
     /**
      * Connects to [host]:[port], giving up after [timeoutMs]. Throws [PairingNeeded] if the phone
-     * turned this phone's certificate away, which means it has forgotten the pairing.
+     * turned this phone's certificate away, which means it has forgotten the pairing. Runs on the
+     * IO dispatcher, so callers on the main thread are fine.
      */
-    suspend fun connectTo(host: String, port: Int, timeoutMs: Long = CONNECT_TIMEOUT_MS): Boolean {
-        hangUp()
+    suspend fun connectTo(host: String, port: Int, timeoutMs: Long = CONNECT_TIMEOUT_MS): Boolean = withContext(Dispatchers.IO) {
+        hangUpNow()
         val transport = runInterruptible(Dispatchers.IO) {
             TlsSocketTransport.open(host, port, keys.privateKey, keys.certificate as X509Certificate, timeoutMs.toInt())
         }
@@ -69,10 +70,13 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
             throw PairingNeeded(e)
         }
         client = next
-        return true
+        true
     }
 
-    fun hangUp() {
+    /** Closing a TLS connection sends a goodbye to the phone, which is network use: kept off main. */
+    suspend fun hangUp() = withContext(Dispatchers.IO) { hangUpNow() }
+
+    private fun hangUpNow() {
         client?.close()
         client = null
     }
