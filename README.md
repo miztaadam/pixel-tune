@@ -172,6 +172,10 @@ git push origin v1.2.0
 
 The workflow stops if the tag doesn't match `versionName` or a secret is missing.
 
+To try a signed build before releasing it, run the same workflow by hand (**Actions → Release → Run
+workflow**, or `gh workflow run release.yml`). It tests, builds and signs the app but releases nothing;
+the APK is kept with the run for a day.
+
 **Keep `pixeltune.jks` and its passwords backed up** somewhere other than the machine that made it,
 such as a password manager. Android only installs an update signed with the same key. The original
 key was lost after 1.6.0, so 1.6.1 is signed with a new one (certificate SHA-256 starting

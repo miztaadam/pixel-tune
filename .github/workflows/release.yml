@@ -2,9 +2,13 @@ name: Release
 
 # Push a tag like v1.2.0 (matching versionName in app/build.gradle.kts) to build, sign and
 # publish a GitHub release with the APK attached.
+#
+# Or run it by hand (Actions → Release → Run workflow) for a signed test build: the same tests,
+# build and key, but nothing is released. The APK is kept with the run for a day.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -35,7 +39,7 @@ jobs:
       - name: Check the tag matches the app version
         run: |
           version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::Tag $GITHUB_REF_NAME doesn't match versionName $version in app/build.gradle.kts"
             exit 1
           fi
@@ -75,7 +79,17 @@ jobs:
           cp "$apk" "dist/aTuneup-$VERSION.apk"
           echo "APK_SHA256=$(sha256sum "dist/aTuneup-$VERSION.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
+      - name: Keep the test build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aTuneup-${{ env.VERSION }}-test-build
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Publish the release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
