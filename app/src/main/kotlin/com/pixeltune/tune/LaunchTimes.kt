@@ -82,9 +82,12 @@ object LaunchTimes {
     }
 
     data class Comparison(val apps: List<AppTime>) {
-        /** How much faster on average, as a fraction: 0.2 is 20% faster, negative is slower. */
+        /**
+         * How much faster, as a fraction: 0.2 is 20% faster, negative is slower. Worked out from the
+         * average times, so it always agrees with the "before" and "now" shown beside it.
+         */
         val faster: Float
-            get() = if (apps.isEmpty()) 0f else 1f - apps.map { it.afterMs.toFloat() / it.beforeMs }.average().toFloat()
+            get() = if (apps.isEmpty()) 0f else 1f - apps.sumOf { it.afterMs }.toFloat() / apps.sumOf { it.beforeMs }
 
         val percent: Int get() = (kotlin.math.abs(faster) * 100).roundToInt()
         val beforeAverageMs: Int get() = apps.map { it.beforeMs }.average().roundToInt()

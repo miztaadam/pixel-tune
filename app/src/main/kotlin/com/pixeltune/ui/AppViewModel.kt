@@ -40,6 +40,7 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class Phase {
     SETUP, CONNECTING,
@@ -778,7 +779,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 Outcome(
                     StepStatus.DONE,
                     "Timed ${times.keys.joinToString { LaunchTimes.name(it) }}: " +
-                        "${LaunchTimes.seconds(times.values.average().toInt())} on average."
+                        "${LaunchTimes.seconds(times.values.average().roundToInt())} on average."
                 )
             }
         }

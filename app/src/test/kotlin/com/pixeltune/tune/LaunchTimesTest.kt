@@ -67,4 +67,15 @@ class LaunchTimesTest {
         assertEquals("Apps opened 20% slower this time", LaunchTimes.headline(slower))
         assertEquals("1.2 s", LaunchTimes.seconds(1200))
     }
+
+    @Test
+    fun `the percentage matches the averages shown, even when the apps differ a lot`() {
+        // From a real run: one app much quicker, one a little slower.
+        val c = LaunchTimes.compare(
+            mapOf("chrome" to 378, "youtube" to 1180, "gmail" to 801),
+            mapOf("chrome" to 507, "youtube" to 138, "gmail" to 620)
+        )!!
+        assertEquals("On average 786 ms before, 422 ms now.", LaunchTimes.explanation(c))
+        assertEquals("Apps open 46% faster", LaunchTimes.headline(c))
+    }
 }
