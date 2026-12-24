@@ -61,6 +61,7 @@ fun PlanContent(
     val self = state.link == Link.SELF
     val idle = state.busy == null
     val d = snapshot.device
+    val noun = d.form.noun
     val lastOptimize = remember(state.history, d) { History.lastOptimizeSeconds(state.history, History.keyFor(d)) }
     val baseOptions = remember(snapshot, usb, self, lastOptimize) { Plan.options(snapshot, usb, self, lastOptimize) }
     var chosen by rememberSaveable(d.serial, stateSaver = ChoiceSaver) {
@@ -70,7 +71,7 @@ fun PlanContent(
     val effective = chosen + (if (Change.RESTART in chosen) setOf(Change.TURN_OFF) else emptySet())
 
     Header(
-        if (self) "${d.displayName} (this phone)" else d.displayName,
+        if (self) "${d.displayName} (this $noun)" else d.displayName,
         Brand.androidName(d.sdk, d.android) + if (d.securityPatch.isNotEmpty()) " · update ${Format.patch(d.securityPatch)}" else "",
         trailing = { TextButton(onClick = onDisconnect, enabled = idle) { Text("Disconnect") } }
     )
@@ -86,65 +87,71 @@ fun PlanContent(
         )
     }
 
-    SectionLabel("Health check")
-    HealthCard(snapshot)
+    Panes(
+        first = {
+            SectionLabel("Health check")
+            HealthCard(snapshot)
 
-    SectionLabel("How it works")
-    MidnightCard {
-        val optimizing = Change.OPTIMIZE in effective
-        val minutes = Plan.attendedMinutes(effective)
-        HowStep(1, "Pick what to do below. The recommended changes are already on.")
-        HowStep(2, "Tap Start. Each change runs in turn, and is checked on the phone before the next one starts.")
-        val forAbout = "for about $minutes minute${if (minutes > 1) "s" else ""}."
-        HowStep(
-            3,
-            if (self) "Keep aTuneup open $forAbout" +
-                (if (optimizing) " Optimizing then carries on by itself, and it tells you when you can close the app." else "")
-            else "Keep the phones ${if (usb) "plugged together" else "connected"} $forAbout" +
-                if (optimizing) " Optimizing then carries on by itself, and it tells you when you can unplug." else "",
-            last = true
-        )
-    }
+            SectionLabel("How it works")
+            MidnightCard {
+                val optimizing = Change.OPTIMIZE in effective
+                val minutes = Plan.attendedMinutes(effective)
+                HowStep(1, "Pick what to change. The recommended changes are already on.")
+                HowStep(2, "Tap Start. Each change runs in turn, and is checked on the $noun before the next one starts.")
+                val forAbout = "for about $minutes minute${if (minutes > 1) "s" else ""}."
+                HowStep(
+                    3,
+                    if (self) "Keep aTuneup open $forAbout" +
+                        (if (optimizing) " Optimizing then carries on by itself, and it tells you when you can close the app." else "")
+                    else "Keep the two ${if (usb) "plugged together" else "connected"} $forAbout" +
+                        if (optimizing) " Optimizing then carries on by itself, and it tells you when you can unplug." else "",
+                    last = true
+                )
+            }
+        },
+        second = {
+            SectionLabel("Changes")
+            MidnightCard(padding = 0.dp) {
+                options.forEachIndexed { i, option ->
+                    if (i > 0) HairDivider(Modifier.padding(horizontal = 20.dp))
+                    val on = option.change in effective
+                    OptionRow(
+                        option = option,
+                        on = on,
+                        enabled = idle && option.lockedOn == null,
+                        noun = noun,
+                        running = option.change == Change.OPTIMIZE && snapshot.optimize?.state == OptimizeJob.State.RUNNING,
+                        onToggle = { chosen = if (it) chosen + option.change else chosen - option.change }
+                    )
+                }
+            }
 
-    SectionLabel("Changes")
-    MidnightCard(padding = 0.dp) {
-        options.forEachIndexed { i, option ->
-            if (i > 0) HairDivider(Modifier.padding(horizontal = 20.dp))
-            val on = option.change in effective
-            OptionRow(
-                option = option,
-                on = on,
-                enabled = idle && option.lockedOn == null,
-                running = option.change == Change.OPTIMIZE && snapshot.optimize?.state == OptimizeJob.State.RUNNING,
-                onToggle = { chosen = if (it) chosen + option.change else chosen - option.change }
-            )
+            val tips = Plan.tips(snapshot)
+            if (tips.isNotEmpty()) {
+                SectionLabel("Good to know")
+                tips.forEach { tip ->
+                    TipCard(tip, onTip?.let { { it(tip) } }, if (self) null else "Open on the $noun")
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            val count = Plan.steps(effective).size
+            Column(Modifier.entrance()) {
+                PrimaryButton(
+                    "Start",
+                    { onStart(effective) },
+                    enabled = idle && count > 0,
+                    big = true,
+                    sub = if (count == 0) "Switch something on first" else "$count step${if (count > 1) "s" else ""} · runs by itself"
+                )
+            }
+            if (state.canRestoreOriginals) {
+                TextButton(onClick = onUndo, enabled = idle, modifier = Modifier.fillMaxWidth()) {
+                    Text("Undo animation and refresh-rate changes", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
-    }
-
-    val tips = Plan.tips(snapshot)
-    if (tips.isNotEmpty()) {
-        SectionLabel("Good to know")
-        tips.forEach { tip ->
-            TipCard(tip, onTip?.let { { it(tip) } }, if (self) null else "Open on the phone")
-        }
-    }
-
-    Spacer(Modifier.height(4.dp))
-    val count = Plan.steps(effective).size
-    Column(Modifier.entrance()) {
-        PrimaryButton(
-            "Start",
-            { onStart(effective) },
-            enabled = idle && count > 0,
-            big = true,
-            sub = if (count == 0) "Switch something on first" else "$count step${if (count > 1) "s" else ""} · runs by itself"
-        )
-    }
-    if (state.canRestoreOriginals) {
-        TextButton(onClick = onUndo, enabled = idle, modifier = Modifier.fillMaxWidth()) {
-            Text("Undo animation and refresh-rate changes", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    )
 }
 
 @Composable
@@ -158,7 +165,7 @@ private fun HowStep(number: Int, text: String, last: Boolean = false) {
 
 /** A change with its switch. The whole row toggles, with a haptic tick. */
 @Composable
-private fun OptionRow(option: Option, on: Boolean, enabled: Boolean, running: Boolean, onToggle: (Boolean) -> Unit) {
+private fun OptionRow(option: Option, on: Boolean, enabled: Boolean, noun: String, running: Boolean, onToggle: (Boolean) -> Unit) {
     val haptic = LocalHapticFeedback.current
     val toggle = { value: Boolean ->
         haptic.performHapticFeedback(if (value) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
@@ -180,7 +187,7 @@ private fun OptionRow(option: Option, on: Boolean, enabled: Boolean, running: Bo
             }
             Spacer(Modifier.height(3.dp))
             Text(
-                option.lockedOn ?: if (running) "Running on the phone from before. Start picks it up where it is." else option.body,
+                option.lockedOn ?: if (running) "Running on the $noun from before. Start picks it up where it is." else option.body,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -245,7 +252,7 @@ private fun HealthCard(snapshot: Snapshot) {
         }
         if (storageLevel == Level.BAD) {
             Spacer(Modifier.height(14.dp))
-            Hint("Nearly full phones slow down. Clearing caches helps; old videos and unused apps free the most.")
+            Hint("Nearly full ${d.form.noun}s slow down. Clearing caches helps; old videos and unused apps free the most.")
         }
         HairDivider(Modifier.padding(vertical = 16.dp))
 
@@ -256,7 +263,7 @@ private fun HealthCard(snapshot: Snapshot) {
                 else -> Level.BAD
             }
             HealthLine(heat, "Temperature", Format.thermal(h.thermalStatus) + (h.skinTempC?.let { " · ${"%.0f".format(it)}°C" } ?: ""))
-            if ((h.thermalStatus ?: 0) >= 2) Hint("Hot phones slow themselves down. Let it cool before judging the speed.")
+            if ((h.thermalStatus ?: 0) >= 2) Hint("Hot ${d.form.noun}s slow themselves down. Let it cool before judging the speed.")
         }
         val hz = snapshot.settings.maxRefreshRate
         HealthLine(
@@ -285,7 +292,7 @@ private fun HealthCard(snapshot: Snapshot) {
             HealthLine(if (ageDays < 45) Level.WARN else Level.GOOD, "System update", Format.date(d.buildDateUtc))
             if (ageDays < 45) Hint("Recent: apps run slower until they're optimized again.")
         }
-        if (batteryLevel == Level.BAD) Hint("The battery is worn. A new one is the biggest speed-up for a phone this age.")
+        if (batteryLevel == Level.BAD) Hint("The battery is worn. A new one is the biggest speed-up for a ${d.form.noun} this age.")
     }
 }
 

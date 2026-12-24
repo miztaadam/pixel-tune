@@ -3,7 +3,7 @@ package com.pixeltune.tune
 import java.util.Locale
 
 /**
- * Phone makers whose menus or rules differ in ways aTuneup has to explain. Everything else is
+ * Phone and tablet makers whose menus or rules differ in ways aTuneup has to explain. Everything else is
  * close enough to stock Android to share [OTHER]'s instructions.
  */
 enum class Brand(val label: String) {
@@ -11,45 +11,52 @@ enum class Brand(val label: String) {
     SAMSUNG("Samsung"),
     XIAOMI("Xiaomi, Redmi, POCO"),
     ONEPLUS_OPPO("OnePlus, Oppo, Realme"),
-    MOTOROLA("Motorola"),
+    MOTOROLA("Motorola, Lenovo"),
+    AMAZON("Amazon Fire"),
     OTHER("Other or not sure");
 
     /** Where to tap Build number 7 times. */
-    val buildNumberSteps: String
-        get() = when (this) {
-            PIXEL, MOTOROLA -> "Settings → About phone, then tap Build number 7 times"
-            SAMSUNG -> "Settings → About phone → Software information, then tap Build number 7 times"
-            XIAOMI -> "Settings → About phone, then tap OS version (MIUI version on older phones) 7 times"
+    fun buildNumberSteps(form: FormFactor): String {
+        val about = "About ${form.noun}"
+        return when (this) {
+            PIXEL, MOTOROLA -> "Settings → $about, then tap Build number 7 times"
+            SAMSUNG -> "Settings → $about → Software information, then tap Build number 7 times"
+            XIAOMI -> "Settings → $about, then tap OS version (MIUI version on older ${form.noun}s) 7 times"
             ONEPLUS_OPPO -> "Settings → About device → Version, then tap Build number 7 times"
-            OTHER -> "Settings → About phone (sometimes → Software information), then tap Build number 7 times"
+            AMAZON -> "Settings → Device Options → About Fire Tablet, then tap Serial Number 7 times"
+            OTHER -> "Settings → $about (sometimes → Software information), then tap Build number 7 times"
         }
+    }
 
     val developerOptionsSteps: String
         get() = when (this) {
             PIXEL, MOTOROLA -> "Settings → System → Developer options"
             SAMSUNG -> "Settings → Developer options, at the very bottom"
             XIAOMI -> "Settings → Additional settings → Developer options"
-            ONEPLUS_OPPO -> "Settings → System settings → Developer options (older phones: Settings → Additional settings)"
+            ONEPLUS_OPPO -> "Settings → System settings → Developer options (or Settings → Additional settings)"
+            AMAZON -> "Settings → Device Options → Developer Options"
             OTHER -> "Developer options (usually in Settings → System, or search Settings for it)"
         }
 
     /** A second switch some brands need before settings can be changed over USB. */
-    val extraSwitch: String?
-        get() = when (this) {
-            XIAOMI -> "Also turn on USB debugging (Security settings). Xiaomi asks for a SIM card and a signed-in " +
-                "Mi account for it. Without it, the health check works but settings can't be changed."
+    fun extraSwitch(form: FormFactor): String? =
+        when (this) {
+            XIAOMI -> "Also turn on USB debugging (Security settings). Xiaomi asks for " +
+                (if (form == FormFactor.TABLET) "a signed-in Mi account for it, and maybe a SIM card if the tablet takes one. "
+                else "a SIM card and a signed-in Mi account for it. ") +
+                "Without it, the health check works but settings can't be changed."
             ONEPLUS_OPPO -> "If there's a switch called Disable permission monitoring, turn it on too."
             else -> null
         }
 
-    /** What to say when the phone refuses a settings change. */
-    val blockedFix: String
-        get() = when (this) {
-            XIAOMI -> "Xiaomi phones block changes over USB until USB debugging (Security settings) is on. " +
+    /** What to say when the device refuses a settings change. */
+    fun blockedFix(form: FormFactor): String =
+        when (this) {
+            XIAOMI -> "Xiaomi ${form.noun}s block changes over USB until USB debugging (Security settings) is on. " +
                 "Turn it on in Developer options, then try again."
-            ONEPLUS_OPPO -> "The phone blocked the change. Turn on Disable permission monitoring in Developer " +
+            ONEPLUS_OPPO -> "The ${form.noun} blocked the change. Turn on Disable permission monitoring in Developer " +
                 "options, then try again."
-            else -> "The phone blocked the change. Look in Developer options for an extra switch about USB " +
+            else -> "The ${form.noun} blocked the change. Look in Developer options for an extra switch about USB " +
                 "debugging security, turn it on, then try again."
         }
 
@@ -74,6 +81,7 @@ enum class Brand(val label: String) {
                 listOf("xiaomi", "redmi", "poco").any { it in m } -> XIAOMI
                 listOf("oneplus", "oppo", "realme").any { it in m } -> ONEPLUS_OPPO
                 "motorola" in m || "lenovo" in m -> MOTOROLA
+                "amazon" in m -> AMAZON
                 else -> OTHER
             }
         }
@@ -87,7 +95,7 @@ enum class Brand(val label: String) {
     }
 }
 
-/** Whether a fix can run on this phone, and if not, why. */
+/** Whether a fix can run on this phone or tablet, and if not, why. */
 sealed interface Support {
     data object Available : Support
     /** Already as good as it gets on this Android version. */

@@ -19,21 +19,26 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -88,14 +93,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             PixelTuneTheme {
                 val state by vm.state.collectAsStateWithLifecycle()
-                Screen(
-                    state = state,
-                    needsNetworkPermission = needsNetworkPermission.value,
-                    onAllowNetwork = { requestNetwork.launch(LOCAL_NETWORK) },
-                    onStartSelfPairing = ::startSelfPairing,
-                    onReminder = ::setReminder,
-                    vm = vm
-                )
+                CompositionLocalProvider(LocalThisForm provides ThisDevice.form(this)) {
+                    Screen(
+                        state = state,
+                        needsNetworkPermission = needsNetworkPermission.value,
+                        onAllowNetwork = { requestNetwork.launch(LOCAL_NETWORK) },
+                        onStartSelfPairing = ::startSelfPairing,
+                        onReminder = ::setReminder,
+                        vm = vm
+                    )
+                }
             }
         }
         if (savedInstanceState == null) handleShortcut(intent)
@@ -251,18 +258,25 @@ private fun Screen(
 
 @Composable
 fun AppScaffold(content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        content()
-        Spacer(Modifier.height(20.dp))
-        AppsbyAdamSignoff()
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val wide = maxWidth >= WideFrom
+        CompositionLocalProvider(LocalWide provides wide) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = if (wide) 24.dp else 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Column(Modifier.widthIn(max = if (wide) TwoColumnWidth else OneColumnWidth).fillMaxWidth()) {
+                    content()
+                    Spacer(Modifier.height(20.dp))
+                    AppsbyAdamSignoff()
+                }
+            }
+        }
     }
 }

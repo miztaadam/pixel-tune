@@ -18,6 +18,7 @@ import com.pixeltune.tune.StepKind
 import com.pixeltune.tune.Afterwards
 import com.pixeltune.tune.AppCounts
 import com.pixeltune.tune.DeviceInfo
+import com.pixeltune.tune.FormFactor
 import com.pixeltune.tune.OptimizeJob
 import com.pixeltune.tune.Health
 import com.pixeltune.tune.Snapshot
@@ -27,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -37,11 +39,17 @@ import java.time.Duration
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class, qualifiers = "w411dp-h3600dp-xxhdpi", sdk = [35])
-class ScreensScreenshotTest(private val screen: String) {
+class ScreensScreenshotTest(private val case: String) {
+
+    /** "tablet-…" cases draw the same screens on a tablet, tuning a tablet. */
+    private val tablet = case.startsWith("tablet-")
+    private val screen = case.removePrefix("tablet-").removeSuffix("-upright")
+    private val form = if (tablet) FormFactor.TABLET else FormFactor.PHONE
+    private val name = if (tablet) "Galaxy Tab S9" else "Pixel 8 Pro"
 
     private val snapshot = Snapshot(
-        DeviceInfo("Pixel 8 Pro", "Google", "16", 36, "2026-11-05", "39071FDJH00ABC",
-            System.currentTimeMillis() / 1000 - 12 * 86_400),
+        DeviceInfo(name, if (tablet) "samsung" else "Google", "16", 36, "2026-11-05", "39071FDJH00ABC",
+            System.currentTimeMillis() / 1000 - 12 * 86_400, form = form),
         Health(
             storageTotalKb = 117_081_612, storageFreeKb = 9_958_156, batteryLevel = 76, batteryTempC = 31.2f,
             batteryHealth = "Good", batteryCycles = 211, thermalStatus = 0, skinTempC = 33.4f,
@@ -55,6 +63,7 @@ class ScreensScreenshotTest(private val screen: String) {
     @Test
     fun capture() {
         assumeTrue(System.getProperty("pixeltune.screenshots") == "true")
+        if (tablet) RuntimeEnvironment.setQualifiers(if (case.endsWith("-upright")) "w800dp-h2400dp-xhdpi" else "w1280dp-h1500dp-xhdpi")
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         activity.setContent {
@@ -62,19 +71,23 @@ class ScreensScreenshotTest(private val screen: String) {
                 AppScaffold {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         // The settled state: Robolectric's software capture doesn't run Compose animations.
-                        CompositionLocalProvider(LocalReducedMotion provides true) {
+                        CompositionLocalProvider(LocalReducedMotion provides true, LocalThisForm provides form) {
                             ProvideEntrance(screen) { Content() }
                         }
                     }
                 }
             }
         }
-        repeat(8) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)) }
+        repeat(8) {
+            // After the first screen in a run, Compose no longer hears about changes by itself here.
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+        }
         val view = activity.window.decorView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
         val dir = File("build/outputs/screenshots").apply { mkdirs() }
-        File(dir, "$screen.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "$case.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         controller.pause().stop().destroy()
     }
 
@@ -94,7 +107,7 @@ class ScreensScreenshotTest(private val screen: String) {
     private fun Content() {
         when (screen) {
             "setup" -> SetupContent(
-                state = UiState(usb = UsbStatus.READY, usbName = "Pixel 8 Pro", usbMaker = "Google"),
+                state = UiState(usb = UsbStatus.READY, usbName = name, usbMaker = if (tablet) "SAMSUNG" else "Google"),
                 onPair = { _, _, _, _ -> }, onConnect = {}, onConnectManual = { _, _ -> }
             )
             "self" -> SetupContent(
@@ -128,7 +141,7 @@ class ScreensScreenshotTest(private val screen: String) {
                             )
                         ),
                         chosen = setOf(Change.ANIMATIONS, Change.REFRESH, Change.CACHES, Change.OPTIMIZE, Change.RESTART),
-                        deviceName = "Pixel 8 Pro", usb = true, estimate = Plan.estimate(tuned), optimize = job, startedAtMs = now - 300_000
+                        deviceName = name, form = form, usb = true, estimate = Plan.estimate(tuned), optimize = job, startedAtMs = now - 300_000
                     )
                 )
             }
@@ -146,12 +159,12 @@ class ScreensScreenshotTest(private val screen: String) {
                                 StepKind.ANIMATIONS to "Checked: windows, transitions and animations all run at 0.5×.",
                                 StepKind.REFRESH to "Checked: the screen now stays at 120 Hz.",
                                 StepKind.CACHES to "Checked: freed 2.4 GB.",
-                                StepKind.OPTIMIZE to "Checked: finished on the phone in 7 min.",
+                                StepKind.OPTIMIZE to "Checked: finished on the ${form.noun} in 7 min.",
                                 StepKind.FINISH to "Checked: it's restarting now (about a minute), with debugging off."
                             )
                         ),
                         chosen = setOf(Change.ANIMATIONS, Change.REFRESH, Change.CACHES, Change.OPTIMIZE, Change.RESTART),
-                        deviceName = "Pixel 8 Pro", usb = false, self = true, startedAtMs = now - 9 * 60_000, finishedAtMs = now,
+                        deviceName = name, form = form, usb = false, self = true, startedAtMs = now - 9 * 60_000, finishedAtMs = now,
                         finished = true, connected = false,
                         launchBefore = mapOf("com.android.chrome" to 1240, "com.google.android.youtube" to 980, "com.google.android.gm" to 760),
                         launchAfter = mapOf("com.android.chrome" to 910, "com.google.android.youtube" to 800, "com.google.android.gm" to 610)
@@ -168,6 +181,7 @@ class ScreensScreenshotTest(private val screen: String) {
     companion object {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
-        fun cases(): List<Array<Any>> = listOf("setup", "self", "plan", "selfplan", "running", "done", "old").map { arrayOf<Any>(it) }
+        fun cases(): List<Array<Any>> = listOf("setup", "self", "plan", "selfplan", "running", "done", "old",
+            "tablet-setup", "tablet-setup-upright", "tablet-self", "tablet-plan", "tablet-plan-upright", "tablet-running", "tablet-done").map { arrayOf<Any>(it) }
     }
 }

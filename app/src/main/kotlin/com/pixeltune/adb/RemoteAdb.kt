@@ -92,7 +92,7 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
             c.shell(command, limit)
         } catch (e: AdbClient.TooSlow) {
             if (hangUpOnTimeout) hangUp()
-            throw NoAnswer("The phone", limit, e)
+            throw NoAnswer("The device", limit, e)
         }
     }
 
@@ -116,7 +116,7 @@ class RemoteAdb private constructor(private val keys: AdbKeys) : AbsAdbConnectio
     class NoCommands(val tried: List<String>) : IOException("no command ran: ${tried.joinToString("; ")}")
 
     /** The phone turned this phone's certificate away: it has forgotten the pairing. */
-    class PairingNeeded(cause: Throwable) : IOException("The phone needs pairing again (${cause.message})", cause)
+    class PairingNeeded(cause: Throwable) : IOException("The device needs pairing again (${cause.message})", cause)
 
     companion object {
         private const val PAIR_TIMEOUT_SECONDS = 10L

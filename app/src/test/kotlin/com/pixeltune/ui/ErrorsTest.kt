@@ -1,6 +1,7 @@
 package com.pixeltune.ui
 
 import com.pixeltune.adb.RemoteAdb
+import com.pixeltune.tune.FormFactor
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +20,14 @@ class ErrorsTest {
     fun `a forgotten pairing asks to pair again`() {
         val text = Errors.explain(AppViewModel.CONNECTING_SELF, AdbPairingRequiredException("ADB pairing is required."))
         assertTrue(text, text.contains("Pair again"))
+    }
+
+    @Test
+    fun `on a tablet it says tablet`() {
+        val refused = Errors.explain(AppViewModel.CONNECTING_SELF, IOException("Connection refused"), FormFactor.TABLET)
+        assertTrue(refused, refused.startsWith("Couldn't connect to this tablet's Wireless debugging"))
+        val silent = Errors.explain(AppViewModel.READING_SELF, RemoteAdb.NoAnswer("The device", 45_000, null), FormFactor.TABLET)
+        assertTrue(silent, silent.startsWith("Connected, but this tablet didn't answer"))
     }
 
     @Test

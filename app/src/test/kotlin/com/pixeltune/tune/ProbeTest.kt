@@ -132,7 +132,7 @@ class ProbeTest {
     @Test
     fun survivesEmptyOutput() {
         val s = Probe.parse("")
-        assertEquals("Unknown phone", s.device.model)
+        assertEquals("Unknown device", s.device.model)
         assertEquals(0L, s.health.storageTotalKb)
         assertEquals(60f, s.settings.maxRefreshRate)
     }

@@ -20,6 +20,9 @@ object LaunchTimes {
         "com.google.android.apps.photos" to "Photos",
         "com.google.android.calendar" to "Calendar",
         "com.android.vending" to "Play Store",
+        // Amazon Fire tablets have these instead of Google's apps.
+        "com.amazon.cloud9" to "Silk",
+        "com.amazon.venezia" to "Appstore",
         "com.android.settings" to "Settings"
     )
 

@@ -16,7 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
@@ -51,9 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixeltune.adb.FoundService
 import com.pixeltune.tune.Brand
+import com.pixeltune.tune.FormFactor
 import com.pixeltune.tune.TuneUp
 
-/** One phone on the network, with whichever of its services were found. */
+/** One phone or tablet on the network, with whichever of its services were found. */
 data class FoundPhone(val host: String, val serial: String?, val pairing: FoundService?, val connect: FoundService?)
 
 fun groupPhones(found: List<FoundService>): List<FoundPhone> =
@@ -84,8 +85,24 @@ fun SetupContent(
 ) {
     var pairTarget by remember { mutableStateOf<FoundPhone?>(null) }
     val idle = state.busy == null
+    // Kept here, above the one or two columns, so they survive a tablet being turned round.
+    var wifiOpen by rememberSaveable { mutableStateOf(false) }
+    var form by rememberSaveable { mutableStateOf(FormFactor.PHONE) }
+    var brand by rememberSaveable { mutableStateOf(Brand.OTHER) }
+    // Once something is plugged in, USB says who made it: show that brand's steps.
+    LaunchedEffect(state.usbMaker, state.usbName) {
+        val maker = state.usbMaker.orEmpty()
+        val name = state.usbName.orEmpty()
+        if (maker.isNotBlank() || name.isNotBlank()) {
+            FormFactor.guess(maker, name)?.let { form = it }
+            Brand.detect(maker, name).takeIf { it != Brand.OTHER }?.let { brand = it }
+        }
+    }
+    val steps: @Composable () -> Unit = {
+        UsbSteps(form, { form = it; if (it == FormFactor.PHONE && brand == Brand.AMAZON) brand = Brand.OTHER }, brand) { brand = it }
+    }
 
-    Header("aTuneup", "Speed up an Android phone: someone else's, or this one")
+    Header("aTuneup", "Speed up an Android phone or tablet: someone else's, or this one")
     TargetSwitch(state.target) { onTarget(it) }
 
     val reduced = LocalReducedMotion.current
@@ -99,20 +116,44 @@ fun SetupContent(
         },
         label = "target"
     ) { target ->
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (target == Target.SELF) {
-                if (needsNetworkPermission) NetworkPermissionCard(onAllowNetwork)
-                SelfCard(state, onStartSelfPairing, onPairSelf, onConnectSelf, preview)
-            } else {
-                OtherPhone(state, idle, onConnectUsb, needsNetworkPermission, onAllowNetwork, onWifiOpened, onConnect, onPair, onConnectManual) { pairTarget = it }
+        val wide = LocalWide.current
+        Panes(
+            first = {
+                if (target == Target.SELF) {
+                    if (needsNetworkPermission) NetworkPermissionCard(onAllowNetwork)
+                    if (wide) MidnightCard { SelfStatusPart(state, onConnectSelf) }
+                    else MidnightCard {
+                        SelfStatusPart(state, onConnectSelf)
+                        HairDivider(Modifier.padding(vertical = 18.dp))
+                        SelfChecklist(state, onStartSelfPairing, onPairSelf, preview)
+                    }
+                } else {
+                    MidnightCard {
+                        UsbStatusPart(state, idle, onConnectUsb)
+                        if (!wide) {
+                            HairDivider(Modifier.padding(vertical = 18.dp))
+                            steps()
+                        }
+                    }
+                    WifiCard(wifiOpen) { wifiOpen = !wifiOpen; if (wifiOpen) onWifiOpened() }
+                    Reveal(wifiOpen) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            WifiSetup(state, idle, needsNetworkPermission, onAllowNetwork, onConnect, onPair, onConnectManual) { pairTarget = it }
+                        }
+                    }
+                }
+                if (state.history.isNotEmpty()) PastTuneUps(state.history, onClearHistory)
+                // Once this one has been tuned, or the reminder is on, it can be switched here too.
+                if (target == Target.SELF && (state.reminderOn || state.history.any { it.self })) {
+                    ReminderCard(state.reminderOn, onReminder)
+                }
+            },
+            second = {
+                if (wide) MidnightCard {
+                    if (target == Target.SELF) SelfChecklist(state, onStartSelfPairing, onPairSelf, preview) else steps()
+                }
             }
-        }
-    }
-
-    if (state.history.isNotEmpty()) PastTuneUps(state.history, onClearHistory)
-    // Once this phone has been tuned, or the reminder is on, it can be switched here too.
-    if (state.target == Target.SELF && (state.reminderOn || state.history.any { it.self })) {
-        ReminderCard(state.reminderOn, onReminder)
+        )
     }
 
     pairTarget?.let { phone ->
@@ -128,145 +169,135 @@ fun SetupContent(
 }
 
 @Composable
-private fun OtherPhone(
-    state: UiState,
-    idle: Boolean,
-    onConnectUsb: () -> Unit,
-    needsNetworkPermission: Boolean,
-    onAllowNetwork: () -> Unit,
-    onWifiOpened: () -> Unit,
-    onConnect: (FoundService) -> Unit,
-    onPair: (host: String, port: Int, code: String, serial: String?) -> Unit,
-    onConnectManual: (host: String, port: Int) -> Unit,
-    onPairTarget: (FoundPhone) -> Unit
-) {
-    UsbCard(state, idle, onConnectUsb)
-
-    var wifiOpen by rememberSaveable { mutableStateOf(false) }
-    MidnightCard(onClick = { wifiOpen = !wifiOpen; if (wifiOpen) onWifiOpened() }) {
+private fun WifiCard(open: Boolean, onToggle: () -> Unit) {
+    MidnightCard(onClick = onToggle) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Use Wi-Fi instead", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Android 11 or newer only. No cable, but both phones must be on the same Wi-Fi, and some networks block it.",
+                    "Android 11 or newer only. No cable, but both must be on the same Wi-Fi, and some networks block it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Chevron(wifiOpen)
-        }
-    }
-    Reveal(wifiOpen) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            WifiSetup(state, idle, needsNetworkPermission, onAllowNetwork, onConnect, onPair, onConnectManual, onPairTarget)
+            Chevron(open)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** What's on the end of the cable, live, and the button to connect to it. */
 @Composable
-private fun UsbCard(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
-    MidnightCard {
-        Text("Connect with a USB cable", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "About 2 minutes the first time. After that, just plug in.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(16.dp))
+private fun UsbStatusPart(state: UiState, idle: Boolean, onConnectUsb: () -> Unit) {
+    Text("Connect with a USB cable", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "About 2 minutes the first time. After that, just plug in.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(Modifier.height(16.dp))
 
-        // Live status of the cable.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            when (state.usb) {
-                UsbStatus.NOTHING -> Dot(Level.NEUTRAL, 10, pulse = true)
-                UsbStatus.NO_DEBUGGING -> Dot(Level.WARN, 10)
-                UsbStatus.WAITING_FOR_ALLOW -> Dot(Level.WARN, 10, pulse = true)
-                UsbStatus.READY -> Dot(Level.GOOD, 10, pulse = !idle)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    when (state.usb) {
-                        UsbStatus.NOTHING -> "Waiting for the phone…"
-                        UsbStatus.NO_DEBUGGING -> "Plugged in, but USB debugging is off"
-                        UsbStatus.READY -> "${state.usbName ?: "The phone"} is plugged in"
-                        UsbStatus.WAITING_FOR_ALLOW -> "Look at the other phone and tap Allow"
-                    },
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    when (state.usb) {
-                        UsbStatus.NOTHING -> "Plug the cable into both phones. Nothing after 10 seconds? See below."
-                        UsbStatus.NO_DEBUGGING -> "Do steps 1 and 2 below on the other phone, then unplug and plug in again."
-                        UsbStatus.READY -> if (idle) "Tap Connect." else "Connecting…"
-                        UsbStatus.WAITING_FOR_ALLOW -> "Unlock it, tick \"Always allow from this computer\", then tap Allow."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+    // Live status of the cable.
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        when (state.usb) {
+            UsbStatus.NOTHING -> Dot(Level.NEUTRAL, 10, pulse = true)
+            UsbStatus.NO_DEBUGGING -> Dot(Level.WARN, 10)
+            UsbStatus.WAITING_FOR_ALLOW -> Dot(Level.WARN, 10, pulse = true)
+            UsbStatus.READY -> Dot(Level.GOOD, 10, pulse = !idle)
         }
-        Reveal(state.usb == UsbStatus.READY) {
-            Column {
-                Spacer(Modifier.height(16.dp))
-                PrimaryButton("Connect", onConnectUsb, enabled = idle, big = true)
-            }
-        }
-
-        HairDivider(Modifier.padding(vertical = 18.dp))
-        var brand by rememberSaveable { mutableStateOf(Brand.OTHER) }
-        // Once a phone is plugged in, USB says who made it: show that brand's steps.
-        LaunchedEffect(state.usbMaker, state.usbName) {
-            val maker = state.usbMaker.orEmpty()
-            if (maker.isNotBlank() || state.usbName != null) {
-                Brand.detect(maker, state.usbName.orEmpty()).takeIf { it != Brand.OTHER }?.let { brand = it }
-            }
-        }
-        Text("Which phone are you tuning?", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Brand.entries.forEach { b ->
-                FilterChip(
-                    selected = brand == b,
-                    onClick = { brand = b },
-                    label = { Text(b.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        selectedLabelColor = MaterialTheme.colorScheme.onSurface
-                    )
-                )
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Step(1, "On that phone: ${brand.buildNumberSteps}, until it says you're a developer. It may ask for the PIN.")
-        Step(2, "Then open ${brand.developerOptionsSteps} and turn on USB debugging." + (brand.extraSwitch?.let { " $it" } ?: ""))
-        Step(3, "Connect the phones with a cable that carries data: USB-C to USB-C, or USB-C to micro-USB for older phones. Most phone cables do.")
-        Step(4, "On your phone, tap OK when asked to let aTuneup use the USB device.")
-        Step(5, "On that phone, tick \"Always allow from this computer\" and tap Allow (phones older than Android 4.2 don't ask). The health check then appears here.", last = true)
-
-        var help by rememberSaveable { mutableStateOf(false) }
-        HairDivider(Modifier.padding(top = 18.dp, bottom = 6.dp))
-        Row(
-            Modifier.fillMaxWidth().clickable { help = !help }.padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Nothing showing up?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            Chevron(help)
-        }
-        Reveal(help) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-                Tip(
-                    "Your phone has to be in charge of the cable. Pull down from the top of your phone, tap the " +
-                        "USB notification, and set \"USB controlled by\" to \"This device\". On the other phone, set it to " +
-                        "\"Connected device\"."
-                )
-                Tip("Unplug and plug in again, or turn the cable round so the other end is in your phone.")
-                Tip("Try a different cable. Some cheap ones only charge.")
-                Tip("A USB-C OTG adapter on your phone's end makes your phone the one in charge.")
-                Tip("Your phone charges the other one while they're connected. That's normal.")
-            }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                when (state.usb) {
+                    UsbStatus.NOTHING -> "Waiting for a phone or tablet…"
+                    UsbStatus.NO_DEBUGGING -> "Plugged in, but USB debugging is off"
+                    UsbStatus.READY -> "${state.usbName ?: "The other device"} is plugged in"
+                    UsbStatus.WAITING_FOR_ALLOW -> "Look at the other device and tap Allow"
+                },
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                when (state.usb) {
+                    UsbStatus.NOTHING -> "Plug the cable into both. Nothing after 10 seconds? See \"Nothing showing up?\"."
+                    UsbStatus.NO_DEBUGGING -> "Do steps 1 and 2 on the other device, then unplug and plug in again."
+                    UsbStatus.READY -> if (idle) "Tap Connect." else "Connecting…"
+                    UsbStatus.WAITING_FOR_ALLOW -> "Unlock it, tick \"Always allow from this computer\", then tap Allow."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
+    Reveal(state.usb == UsbStatus.READY) {
+        Column {
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton("Connect", onConnectUsb, enabled = idle, big = true)
+        }
+    }
+}
+
+/** How to get the other device ready, in its own maker's menu names. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UsbSteps(form: FormFactor, onForm: (FormFactor) -> Unit, brand: Brand, onBrand: (Brand) -> Unit) {
+    val noun = form.noun
+    Text("What are you tuning?", style = MaterialTheme.typography.titleSmall)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FormFactor.entries.forEach { f ->
+            ChoiceChip(f.noun.replaceFirstChar { it.uppercase() }, form == f) { onForm(f) }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Text("Who made it?", style = MaterialTheme.typography.titleSmall)
+    Spacer(Modifier.height(8.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Brand.entries.filter { it != Brand.AMAZON || form == FormFactor.TABLET }.forEach { b ->
+            ChoiceChip(b.label, brand == b) { onBrand(b) }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Step(1, "On that $noun: ${brand.buildNumberSteps(form)}, until it says you're a developer. It may ask for the PIN.")
+    Step(2, "Then open ${brand.developerOptionsSteps} and turn on USB debugging." + (brand.extraSwitch(form)?.let { " $it" } ?: ""))
+    Step(3, "Connect the two with a cable that carries data: USB-C to USB-C, or USB-C to micro-USB for older ones. Most charging cables that come in the box do.")
+    Step(4, "On this ${LocalThisForm.current.noun}, tap OK when asked to let aTuneup use the USB device.")
+    Step(5, "On that $noun, tick \"Always allow from this computer\" and tap Allow (anything older than Android 4.2 doesn't ask). The health check then appears here.", last = true)
+
+    val here = LocalThisForm.current.noun
+    var help by rememberSaveable { mutableStateOf(false) }
+    HairDivider(Modifier.padding(top = 18.dp, bottom = 6.dp))
+    Row(
+        Modifier.fillMaxWidth().clickable { help = !help }.padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Nothing showing up?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        Chevron(help)
+    }
+    Reveal(help) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+            Tip(
+                "This $here has to be in charge of the cable. Pull down from the top of its screen, tap the " +
+                    "USB notification, and set \"USB controlled by\" to \"This device\". On the other one, set it to " +
+                    "\"Connected device\"."
+            )
+            Tip("Unplug and plug in again, or turn the cable round so the other end is in this $here.")
+            Tip("Try a different cable. Some cheap ones only charge.")
+            Tip("A USB-C OTG adapter on this $here's end makes it the one in charge.")
+            Tip("This $here charges the other one while they're connected. That's normal.")
+        }
+    }
+}
+
+@Composable
+private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            selectedLabelColor = MaterialTheme.colorScheme.onSurface
+        )
+    )
 }
 
 @Composable
@@ -293,7 +324,7 @@ private fun WifiSetup(
     if (needsNetworkPermission) NetworkPermissionCard(onAllowNetwork)
     val anyPaired = state.paired.isNotEmpty()
     MidnightCard {
-        Text(if (anyPaired) "Connect again" else "Get the phone ready", style = MaterialTheme.typography.titleMedium)
+        Text(if (anyPaired) "Connect again" else "Get the other device ready", style = MaterialTheme.typography.titleMedium)
         Text(
             if (anyPaired) "About 30 seconds. You only pair once."
             else "About 2 minutes the first time. After that, reconnecting takes seconds.",
@@ -302,19 +333,19 @@ private fun WifiSetup(
         )
         Spacer(Modifier.height(14.dp))
         if (anyPaired) {
-            Step(1, "Put both phones on the same Wi-Fi.")
-            Step(2, "On the other phone: Developer options → turn on Wireless debugging.")
-            Step(3, "The phone appears below and this one connects by itself.", last = true)
+            Step(1, "Put both on the same Wi-Fi.")
+            Step(2, "On the other device: Developer options → turn on Wireless debugging.")
+            Step(3, "It appears below and this ${LocalThisForm.current.noun} connects by itself.", last = true)
         } else {
-            Step(1, "Put both phones on the same Wi-Fi. A hotspot from one of them works too.")
-            Step(2, "On the phone, turn on Developer options: tap Build number 7 times in Settings → About phone (Samsung: → Software information). It may ask for the PIN.")
+            Step(1, "Put both on the same Wi-Fi. A hotspot from one of them works too.")
+            Step(2, "On the other device, turn on Developer options: tap Build number 7 times in Settings → About phone or About tablet (Samsung: → Software information). It may ask for the PIN.")
             Step(3, "In Developer options (Pixel: Settings → System), turn on Wireless debugging. Tap Allow if it asks about this network.")
             Step(4, "Tap the words Wireless debugging to open it, then tap Pair device with pairing code. Leave that code on screen.")
-            Step(5, "The phone appears below. Tap Pair and type the 6-digit code. It connects straight after.", last = true)
+            Step(5, "The other device appears below. Tap Pair and type the 6-digit code. It connects straight after.", last = true)
         }
     }
 
-    SectionLabel("Phones nearby")
+    SectionLabel("Devices nearby")
 
     if (phones.isEmpty()) {
         MidnightCard {
@@ -322,7 +353,7 @@ private fun WifiSetup(
                 Spinner(MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text("Looking for the phone…", style = MaterialTheme.typography.bodyLarge)
+                    Text("Looking for the other device…", style = MaterialTheme.typography.bodyLarge)
                     Text(
                         "It shows up here once Wireless debugging is on.",
                         style = MaterialTheme.typography.bodySmall,
@@ -339,10 +370,10 @@ private fun WifiSetup(
                     Box(
                         Modifier.size(44.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
                         contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Outlined.PhoneAndroid, null) }
+                    ) { Icon(Icons.Outlined.Devices, null) }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Phone at ${phone.host}", style = MaterialTheme.typography.titleMedium)
+                        Text("Device at ${phone.host}", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(2.dp))
                         StatusLine(
                             if (pairedBefore || phone.pairing != null) Level.GOOD else Level.NEUTRAL,
@@ -416,7 +447,7 @@ private fun PastTuneUps(history: List<TuneUp>, onClear: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            t.deviceName + if (t.self) " (this phone)" else "",
+                            t.deviceName + if (t.self) " (this ${LocalThisForm.current.noun})" else "",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
@@ -475,7 +506,7 @@ private fun PairDialog(host: String, onDismiss: () -> Unit, onPair: (String) -> 
         text = {
             Column {
                 Text(
-                    "Enter the 6-digit code shown on the other phone.",
+                    "Enter the 6-digit code shown on the other device.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -517,7 +548,7 @@ private fun ManualEntry(
             Column(Modifier.weight(1f)) {
                 Text("Not showing up?", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Type the address from the other phone's screen instead.",
+                    "Type the address from the other device's screen instead.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

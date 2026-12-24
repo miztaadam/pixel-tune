@@ -74,7 +74,7 @@ object AdbWire {
                 val length = h.int
                 h.int // checksum: optional from VERSION on, so not checked
                 val magic = h.int
-                if (magic != command.inv()) throw ProtocolException("Bad message from the phone (${name(command)})")
+                if (magic != command.inv()) throw ProtocolException("Bad message from the device (${name(command)})")
                 if (length < 0 || length > maxPayload) throw ProtocolException("Message too large: $length bytes")
                 if (size - start < HEADER_SIZE + length) break
                 val payload = buffer.copyOfRange(start + HEADER_SIZE, start + HEADER_SIZE + length)

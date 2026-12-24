@@ -49,6 +49,7 @@ object Plan {
     /** [self]: tuning the phone the app runs on, over its own wireless debugging. */
     /** [lastOptimizeSeconds]: how long optimizing took on this phone last time, if known. */
     fun options(s: Snapshot, usb: Boolean, self: Boolean = false, lastOptimizeSeconds: Long? = null): List<Option> = buildList {
+        val noun = s.device.form.noun
         val t = s.settings
         if (Capabilities.animations(s) == Support.Available) {
             val done = (t.animationScale ?: 1f) == 0.5f
@@ -86,8 +87,8 @@ object Plan {
                     Change.OPTIMIZE, "Optimize apps",
                     "Does the tune-up Android saves for overnight charging, so apps open faster. " +
                         if (self) "Runs by itself: you can close aTuneup once it has started."
-                        else "Runs on the phone by itself: you can unplug once it has started.",
-                    "${estimate.text} on the phone" + (estimate.lastTimeSeconds?.let { " (${estimate.basis})" } ?: ""),
+                        else "Runs on the $noun by itself: you can unplug once it has started.",
+                    "${estimate.text} on the $noun" + (estimate.lastTimeSeconds?.let { " (${estimate.basis})" } ?: ""),
                     recommended = true
                 )
             )
@@ -113,7 +114,7 @@ object Plan {
         add(
             Option(
                 Change.TURN_OFF, "Turn off ${if (usb) "USB" else "wireless"} debugging",
-                if (self) "It's only needed while tuning. The changes stay." else "Leaves the phone as it was found. The changes stay.",
+                if (self) "It's only needed while tuning. The changes stay." else "Leaves the $noun as it was found. The changes stay.",
                 "Instant", recommended = true
             )
         )
@@ -162,7 +163,7 @@ object Plan {
         StepKind.CACHES -> "Clear app caches"
         StepKind.OPTIMIZE -> "Optimize apps"
         StepKind.FINISH -> when {
-            Change.RESTART in chosen -> "Restart the phone"
+            Change.RESTART in chosen -> "Restart the ${s.device.form.noun}"
             self -> "Turn off wireless debugging"
             else -> "Turn off debugging"
         }
@@ -174,7 +175,7 @@ object Plan {
             is Support.OnThePhone -> add(
                 ManualTip(
                     "Smoother screen (${s.settings.maxRefreshRate.toInt()} Hz)",
-                    "This phone keeps its own setting for it: ${r.steps}.",
+                    "This ${s.device.form.noun} keeps its own setting for it: ${r.steps}.",
                     TipShortcut.DISPLAY
                 )
             )

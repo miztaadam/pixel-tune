@@ -18,6 +18,7 @@ import com.pixeltune.R
 import com.pixeltune.tune.History
 import com.pixeltune.tune.ReminderRule
 import com.pixeltune.ui.MainActivity
+import com.pixeltune.ui.ThisDevice
 import java.util.concurrent.TimeUnit
 
 /**
@@ -78,7 +79,7 @@ object Reminder {
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_tune)
             .setContentTitle("Time for a tune-up")
-            .setContentText("It's been a month. A quick tune-up keeps this phone quick.")
+            .setContentText("It's been a month. A quick tune-up keeps this ${ThisDevice.form(context).noun} quick.")
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

@@ -65,77 +65,84 @@ import kotlinx.coroutines.delay
 @Composable
 fun RunContent(run: RunState, onStop: () -> Unit = {}) {
     val optimizing = run.current?.kind == StepKind.OPTIMIZE && run.optimize?.state == OptimizeJob.State.RUNNING
+    val noun = run.form.noun
     Header("Tuning", run.deviceName)
 
-    MidnightCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ProgressRing(run.doneCount, run.steps.size)
-            Spacer(Modifier.width(20.dp))
-            Column(Modifier.weight(1f)) {
-                val reduced = LocalReducedMotion.current
-                AnimatedContent(
-                    targetState = run.current?.title,
-                    transitionSpec = {
-                        if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                        else (fadeIn(tween(260)) + slideInVertically(Motion.sheet(reduced)) { it / 2 }) togetherWith
-                            (fadeOut(tween(160)) + slideOutVertically(Motion.sheet(reduced)) { -it / 2 })
-                    },
-                    label = "currentStep"
-                ) { title ->
-                    Column {
+    Panes(
+        first = {
+            MidnightCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ProgressRing(run.doneCount, run.steps.size)
+                    Spacer(Modifier.width(20.dp))
+                    Column(Modifier.weight(1f)) {
+                        val reduced = LocalReducedMotion.current
+                        AnimatedContent(
+                            targetState = run.current?.title,
+                            transitionSpec = {
+                                if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                else (fadeIn(tween(260)) + slideInVertically(Motion.sheet(reduced)) { it / 2 }) togetherWith
+                                    (fadeOut(tween(160)) + slideOutVertically(Motion.sheet(reduced)) { -it / 2 })
+                            },
+                            label = "currentStep"
+                        ) { title ->
+                            Column {
+                                Text(
+                                    if (title != null) "Now" else if (run.stopping) "Stopping" else "Getting ready",
+                                    style = SectionLabelStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(title ?: "…", style = MaterialTheme.typography.titleLarge)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            if (title != null) "Now" else if (run.stopping) "Stopping" else "Getting ready",
-                            style = SectionLabelStyle,
+                            when {
+                                run.stopping && optimizing -> "Leaving it to the $noun…"
+                                run.stopping -> "Stopping after this step"
+                                optimizing -> "Running on the $noun"
+                                run.self -> "Keep aTuneup open"
+                                else -> "Keep the two ${if (run.usb) "plugged in" else "connected"}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(title ?: "…", style = MaterialTheme.typography.titleLarge)
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    when {
-                        run.stopping && optimizing -> "Leaving it to the phone…"
-                        run.stopping -> "Stopping after this step"
-                        optimizing -> "Running on the phone"
-                        run.self -> "Keep aTuneup open"
-                        else -> "Keep the phones ${if (run.usb) "plugged in" else "connected"}"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            }
+        },
+        second = {
+            MidnightCard(padding = 0.dp) {
+                run.steps.forEachIndexed { i, step ->
+                    if (i > 0) HairDivider(Modifier.padding(start = 64.dp, end = 20.dp))
+                    StepRow(i + 1, step, run)
+                }
+            }
+        },
+        last = {
+            Reveal(optimizing && !run.stopping) {
+                Column {
+                    OkToLeave(
+                        (if (run.self) "You can close aTuneup now if you like. Optimizing carries on by itself"
+                        else "You can ${if (run.usb) "unplug" else "disconnect"} now if you like. Optimizing carries on on the $noun by itself") +
+                            when (run.optimize?.afterwards) {
+                                Afterwards.RESTART -> ", then it restarts and turns off debugging."
+                                Afterwards.TURN_OFF -> ", then it turns off debugging."
+                                else -> "."
+                            } + " The $noun can be used as normal meanwhile.",
+                        Modifier.entrance()
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SecondaryButton(if (run.self) "Let it finish by itself" else "Leave it to the $noun", onStop, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            Reveal(!optimizing && !run.stopping && run.current != null) {
+                TextButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) {
+                    Text("Stop after this step", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-    }
-
-    MidnightCard(padding = 0.dp) {
-        run.steps.forEachIndexed { i, step ->
-            if (i > 0) HairDivider(Modifier.padding(start = 64.dp, end = 20.dp))
-            StepRow(i + 1, step, run)
-        }
-    }
-
-    Reveal(optimizing && !run.stopping) {
-        Column {
-            OkToLeave(
-                (if (run.self) "You can close aTuneup now if you like. Optimizing carries on by itself"
-                else "You can ${if (run.usb) "unplug" else "disconnect"} now if you like. Optimizing carries on on the phone by itself") +
-                    when (run.optimize?.afterwards) {
-                        Afterwards.RESTART -> ", then it restarts and turns off debugging."
-                        Afterwards.TURN_OFF -> ", then it turns off debugging."
-                        else -> "."
-                    } + " The phone can be used as normal meanwhile.",
-                Modifier.entrance()
-            )
-            Spacer(Modifier.height(12.dp))
-            SecondaryButton(if (run.self) "Let it finish by itself" else "Leave it to the phone", onStop, modifier = Modifier.fillMaxWidth())
-        }
-    }
-    Reveal(!optimizing && !run.stopping && run.current != null) {
-        TextButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) {
-            Text("Stop after this step", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    )
 }
 
 /** The summary: what changed, what the phone is still doing, and what's left to do by hand. */
@@ -153,101 +160,108 @@ fun DoneContent(
     val skipped = run.steps.count { it.status == StepStatus.SKIPPED }
     val handedOff = run.steps.any { it.kind == StepKind.OPTIMIZE && it.status == StepStatus.HANDED_OFF }
     val good = failed == 0 && skipped == 0
+    val noun = run.form.noun
 
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        DoneBadge(if (good) Midnight.ReadyGreen else Midnight.WarningAmber, good)
-        Spacer(Modifier.height(20.dp))
-        Text(
-            when {
-                good && handedOff -> "Your part's done"
-                good -> "All done"
-                failed > 0 -> "Done, with a snag"
-                else -> "Stopped"
-            },
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.entrance()
-        )
-        Spacer(Modifier.height(4.dp))
-        // Only what changed something counts: not timing, finishing up, or caches already small.
-        val made = run.steps.count { it.changed }
-        val checked = run.steps.count { it.status == StepStatus.DONE && it.kind in Plan.SPEED_STEPS }
-        Text(
-            buildString {
-                append(
+    Panes(
+        first = {
+            Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                DoneBadge(if (good) Midnight.ReadyGreen else Midnight.WarningAmber, good)
+                Spacer(Modifier.height(20.dp))
+                Text(
                     when {
-                        made == 0 && checked > 0 -> "${run.deviceName} was already in good shape: nothing needed changing"
-                        made == 0 -> "Nothing changed on ${run.deviceName}"
-                        made == 1 -> "1 change made and checked on ${run.deviceName}"
-                        else -> "$made changes made and checked on ${run.deviceName}"
-                    }
+                        good && handedOff -> "Your part's done"
+                        good -> "All done"
+                        failed > 0 -> "Done, with a snag"
+                        else -> "Stopped"
+                    },
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.entrance()
                 )
-                run.finishedAtMs?.let { end ->
-                    val secs = (end - run.startedAtMs) / 1000
-                    if (secs > 0) append(", in ${Estimates.elapsed(secs)}")
+                Spacer(Modifier.height(4.dp))
+                // Only what changed something counts: not timing, finishing up, or caches already small.
+                val made = run.steps.count { it.changed }
+                val checked = run.steps.count { it.status == StepStatus.DONE && it.kind in Plan.SPEED_STEPS }
+                Text(
+                    buildString {
+                        append(
+                            when {
+                                made == 0 && checked > 0 -> "${run.deviceName} was already in good shape: nothing needed changing"
+                                made == 0 -> "Nothing changed on ${run.deviceName}"
+                                made == 1 -> "1 change made and checked on ${run.deviceName}"
+                                else -> "$made changes made and checked on ${run.deviceName}"
+                            }
+                        )
+                        run.finishedAtMs?.let { end ->
+                            val secs = (end - run.startedAtMs) / 1000
+                            if (secs > 0) append(", in ${Estimates.elapsed(secs)}")
+                        }
+                        append('.')
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.entrance().padding(horizontal = 24.dp)
+                )
+            }
+
+            if (!run.connected) {
+                OkToLeave(
+                    (when {
+                        run.self && handedOff -> "You can close aTuneup."
+                        run.self -> "Wireless debugging is off."
+                        run.usb -> "You can unplug the cable now."
+                        else -> "The two are disconnected."
+                    }) +
+                        if (handedOff) " The $noun finishes optimizing by itself" + when {
+                            Change.RESTART in run.chosen -> ", then restarts."
+                            Change.TURN_OFF in run.chosen -> ", then turns off debugging."
+                            else -> "."
+                        } else "",
+                    Modifier.entrance()
+                )
+            }
+
+            run.speed?.let { SpeedCard(it) }
+        },
+        second = {
+            SectionLabel("What happened")
+            MidnightCard(padding = 0.dp) {
+                run.steps.forEachIndexed { i, step ->
+                    if (i > 0) HairDivider(Modifier.padding(start = 64.dp, end = 20.dp))
+                    StepRow(i + 1, step, run)
                 }
-                append('.')
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.entrance().padding(horizontal = 24.dp)
-        )
-    }
+            }
 
-    if (!run.connected) {
-        OkToLeave(
-            (when {
-                run.self && handedOff -> "You can close aTuneup."
-                run.self -> "Wireless debugging is off."
-                run.usb -> "You can unplug the cable now."
-                else -> "The phones are disconnected."
-            }) +
-                if (handedOff) " The phone finishes optimizing by itself" + when {
-                    Change.RESTART in run.chosen -> ", then restarts."
-                    Change.TURN_OFF in run.chosen -> ", then turns off debugging."
-                    else -> "."
-                } else "",
-            Modifier.entrance()
-        )
-    }
+            if (tips.isNotEmpty()) {
+                SectionLabel("On the $noun itself")
+                val canOpen = run.self || run.connected
+                tips.forEach { tip ->
+                    TipCard(tip, onTip?.takeIf { canOpen }?.let { { it(tip) } }, if (run.self) null else "Open on the $noun")
+                }
+            }
 
-    run.speed?.let { SpeedCard(it) }
-
-    SectionLabel("What happened")
-    MidnightCard(padding = 0.dp) {
-        run.steps.forEachIndexed { i, step ->
-            if (i > 0) HairDivider(Modifier.padding(start = 64.dp, end = 20.dp))
-            StepRow(i + 1, step, run)
+            if (run.self && onReminder != null) ReminderCard(reminderOn, onReminder)
+        },
+        last = {
+            Spacer(Modifier.height(4.dp))
+            if (failed > 0) {
+                SecondaryButton("Copy details", onCopyDetails, modifier = Modifier.entrance())
+            }
+            Column(Modifier.entrance()) {
+                PrimaryButton(
+                    when {
+                        run.connected -> "Disconnect"
+                        run.self -> "Done"
+                        else -> "Tune another device"
+                    },
+                    onNext,
+                    big = true,
+                    sub = if (run.connected) "${if (run.self || !run.usb) "Wireless" else "USB"} debugging stays on, as you chose" else null
+                )
+            }
         }
-    }
-
-    if (tips.isNotEmpty()) {
-        SectionLabel("On the phone itself")
-        val canOpen = run.self || run.connected
-        tips.forEach { tip ->
-            TipCard(tip, onTip?.takeIf { canOpen }?.let { { it(tip) } }, if (run.self) null else "Open on the phone")
-        }
-    }
-
-    if (run.self && onReminder != null) ReminderCard(reminderOn, onReminder)
-
-    Spacer(Modifier.height(4.dp))
-    if (failed > 0) {
-        SecondaryButton("Copy details", onCopyDetails, modifier = Modifier.entrance())
-    }
-    Column(Modifier.entrance()) {
-        PrimaryButton(
-            when {
-                run.connected -> "Disconnect"
-                run.self -> "Done"
-                else -> "Tune another phone"
-            },
-            onNext,
-            big = true,
-            sub = if (run.connected) "${if (run.self || !run.usb) "Wireless" else "USB"} debugging stays on, as you chose" else null
-        )
-    }
+    )
 }
 
 /** How much faster apps open now, with each app's times. */

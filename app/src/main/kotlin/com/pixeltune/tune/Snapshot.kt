@@ -1,6 +1,6 @@
 package com.pixeltune.tune
 
-/** Everything aTuneup reads from the other phone in one pass. */
+/** Everything aTuneup reads from the phone or tablet being tuned, in one pass. */
 data class Snapshot(
     val device: DeviceInfo,
     val health: Health,
@@ -66,7 +66,8 @@ data class DeviceInfo(
     /** ro.product.brand, e.g. "redmi" on a phone whose manufacturer is "Xiaomi". */
     val brandName: String = "",
     /** Whether the phone has the `settings` command (Android 4.2 and newer). */
-    val hasSettings: Boolean = true
+    val hasSettings: Boolean = true,
+    val form: FormFactor = FormFactor.PHONE
 ) {
     val brand: Brand get() = Brand.detect(manufacturer, brandName)
 
@@ -75,7 +76,7 @@ data class DeviceInfo(
         get() {
             val maker = manufacturer.replaceFirstChar { it.uppercase() }
             return when {
-                model.isBlank() -> "The phone"
+                model.isBlank() -> "The ${form.noun}"
                 maker.isBlank() || model.startsWith(maker, ignoreCase = true) -> model
                 manufacturer.equals("google", true) -> model
                 else -> "$maker $model"

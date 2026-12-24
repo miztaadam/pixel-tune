@@ -71,8 +71,8 @@ class UsbAdb(context: Context) {
      */
     suspend fun connect(device: UsbDevice, onAwaitingApproval: () -> Unit): String = withContext(Dispatchers.IO) {
         hangUpNow()
-        val manager = usb ?: throw IOException("This phone doesn't support USB devices")
-        val intf = adbInterface(device) ?: throw IOException("USB debugging isn't on on the other phone")
+        val manager = usb ?: throw IOException("This device can't be in charge of a USB cable")
+        val intf = adbInterface(device) ?: throw IOException("USB debugging isn't on on the other device")
         val connection = manager.openDevice(device) ?: throw IOException("Couldn't open the USB connection")
         if (!connection.claimInterface(intf, true)) {
             connection.close()
@@ -119,7 +119,7 @@ class UsbAdb(context: Context) {
             while (offset < bytes.size) {
                 val length = minOf(MAX_TRANSFER, bytes.size - offset)
                 val sent = connection.bulkTransfer(outEndpoint, bytes, offset, length, WRITE_TIMEOUT_MS)
-                if (sent < 0) throw IOException("Couldn't send to the phone over USB")
+                if (sent < 0) throw IOException("Couldn't send to the device over USB")
                 offset += sent
             }
             // A transfer that fills whole packets needs an empty one after it to mark its end.

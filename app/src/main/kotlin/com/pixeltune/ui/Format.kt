@@ -1,6 +1,7 @@
 package com.pixeltune.ui
 
 import com.pixeltune.adb.RemoteAdb
+import com.pixeltune.tune.FormFactor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -66,26 +67,28 @@ object Errors {
         .take(4)
         .joinToString(" ← ") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
 
-    fun explain(action: String, t: Throwable): String {
+    /** [here]: what aTuneup is running on, which for a self tune-up is also what's being tuned. */
+    fun explain(action: String, t: Throwable, here: FormFactor = FormFactor.PHONE): String {
+        val noun = here.noun
         val text = (t.message ?: t.javaClass.simpleName)
-        if (t is AppViewModel.BlockedByPhone) return t.brand.blockedFix
+        if (t is AppViewModel.BlockedByPhone) return t.fix
         if (t is RemoteAdb.NoCommands) {
-            return "Connected, but this phone won't run any commands for aTuneup. Turn Wireless debugging off " +
+            return "Connected, but this $noun won't run any commands for aTuneup. Turn Wireless debugging off " +
                 "and on again, then tap Connect. (Details: ${t.message})"
         }
         if (t is AppViewModel.StoppedAnswering) {
-            return "Connected, but this phone stopped answering partway through the health check (at " +
+            return "Connected, but this $noun stopped answering partway through the health check (at " +
                 "${t.parts.joinToString().lowercase()}). Turn Wireless debugging off and on again, then tap Connect."
         }
         if (action == AppViewModel.READING_SELF) {
-            return "Connected, but this phone didn't answer the health check ($text). Turn Wireless debugging " +
+            return "Connected, but this $noun didn't answer the health check ($text). Turn Wireless debugging " +
                 "off and on again, then tap Connect."
         }
-        if (action.contains("this phone")) {
+        if (action.contains("this device")) {
             if (t is RemoteAdb.PairingNeeded || t is io.github.muntashirakon.adb.AdbPairingRequiredException || text.contains("pair", true)) {
-                return "This phone has forgotten aTuneup's pairing. Pair again: step 4."
+                return "This $noun has forgotten aTuneup's pairing. Pair again: step 4."
             }
-            return "Couldn't connect to this phone's Wireless debugging ($text). Check it's still on: it turns " +
+            return "Couldn't connect to this $noun's Wireless debugging ($text). Check it's still on: it turns " +
                 "itself off when the Wi-Fi changes. Then tap Connect."
         }
         if (action.contains("USB")) {
@@ -93,20 +96,20 @@ object Errors {
                 t is AppViewModel.UsbPermissionDenied ->
                     "aTuneup needs your OK to use the cable. Tap Connect and choose OK, or unplug and plug in again."
                 t is kotlinx.coroutines.TimeoutCancellationException ->
-                    "Nobody tapped Allow on the other phone in time. Unlock it, then tap Connect and watch for the \"Allow USB debugging?\" message."
+                    "Nobody tapped Allow on the other device in time. Unlock it, then tap Connect and watch for the \"Allow USB debugging?\" message."
                 else -> "Couldn't connect over the cable ($text). Unplug it, plug it back in, and tap Connect."
             }
         }
         return when {
             t is io.github.muntashirakon.adb.AdbPairingRequiredException ||
                 text.contains("pairing", true) && action != "Pairing" ->
-                "The phone hasn't paired with this one yet. On it, open Wireless debugging and tap \"Pair device with pairing code\"."
+                "The other device hasn't paired with this $noun yet. On it, open Wireless debugging and tap \"Pair device with pairing code\"."
             action == "Pairing" ->
                 "Pairing didn't work. Check the 6-digit code and that the pairing screen is still open, then try again."
             text.contains("timed out", true) || text.contains("timeout", true) ->
-                "The phone didn't answer. Make sure both phones are on the same Wi-Fi and its Wireless debugging is still on."
+                "The other device didn't answer. Make sure both are on the same Wi-Fi and its Wireless debugging is still on."
             text.contains("refused", true) || text.contains("unreachable", true) ->
-                "Couldn't reach the phone. Wireless debugging may have turned off: check it's on, then try again."
+                "Couldn't reach the other device. Wireless debugging may have turned off: check it's on, then try again."
             else -> "$action didn't work: $text"
         }
     }

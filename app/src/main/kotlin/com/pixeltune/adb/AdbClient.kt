@@ -59,11 +59,11 @@ class AdbClient(
      * accept this phone's certificate, which means it has forgotten (or never had) the pairing.
      * It may say so as a TLS error or simply hang up, depending on timing.
      */
-    class CertificateRejected(cause: Throwable) : IOException("The phone didn't accept this phone's certificate", cause)
+    class CertificateRejected(cause: Throwable) : IOException("The other device didn't accept this one's certificate", cause)
 
     /** The phone didn't finish answering within the time allowed. */
     class TooSlow(timeoutMs: Long, cause: Throwable?) :
-        IOException("The phone didn't answer within ${timeoutMs / 1000} seconds", cause)
+        IOException("The device didn't answer within ${timeoutMs / 1000} seconds", cause)
 
     /** Called when the phone asks its owner to allow this key: "Allow USB debugging?". */
     @Volatile
@@ -119,7 +119,7 @@ class AdbClient(
     suspend fun shell(command: String, timeoutMs: Long = 5 * 60_000L): String = withContext(Dispatchers.IO) {
         if (!isConnected) throw IOException("Not connected")
         val destination = "shell:$command\u0000".toByteArray()
-        if (destination.size > maxData) throw IOException("Command too long for the phone (${destination.size} bytes)")
+        if (destination.size > maxData) throw IOException("Command too long for the device (${destination.size} bytes)")
         val stream = ShellStream(nextId.getAndIncrement())
         streams[stream.localId] = stream
         send(A_OPEN, stream.localId, 0, destination)
@@ -143,7 +143,7 @@ class AdbClient(
     private fun readLoop() {
         val parser = AdbWire.Parser()
         val buffer = ByteArray(16 * 1024)
-        var failure: Throwable = IOException("The cable was unplugged or the phone stopped answering")
+        var failure: Throwable = IOException("The cable was unplugged or the device stopped answering")
         try {
             while (!closed) {
                 val n = transport.read(buffer)
@@ -179,7 +179,7 @@ class AdbClient(
                 // Wireless debugging: agree, then switch the connection to TLS. The phone checks
                 // our certificate against the ones it paired with, then sends CNXN; no AUTH.
                 val tls = transport as? TlsTransport
-                    ?: throw AdbWire.ProtocolException("The phone asked for an encrypted connection, which USB doesn't use")
+                    ?: throw AdbWire.ProtocolException("The device asked for an encrypted connection, which USB doesn't use")
                 send(A_STLS, AdbWire.STLS_VERSION, 0)
                 tlsStarted = true
                 tls.startTls()
@@ -200,7 +200,7 @@ class AdbClient(
                     send(A_CLSE, stream.localId, stream.remoteId)
                     stream.done.complete(Unit)
                 } else {
-                    stream.done.completeExceptionally(IOException("The phone refused to run the command"))
+                    stream.done.completeExceptionally(IOException("The device refused to run the command"))
                 }
             }
         }

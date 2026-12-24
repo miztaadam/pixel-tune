@@ -29,6 +29,14 @@ object Probe {
             "getprop ro.build.date.utc",
             "getprop ro.product.brand"
         ),
+        // To tell a tablet from a phone. Older versions without wm, or a hinge, print nothing for them.
+        part(
+            "Screen size", "form",
+            "echo traits=$(getprop ro.build.characteristics)",
+            "wm size 2>/dev/null",
+            "wm density 2>/dev/null",
+            "if command -v grep >/dev/null; then pm list features | grep hinge; else pm list features; fi"
+        ),
         part("Settings tool", "hassettings", "[ -x /system/bin/settings ] && echo yes"),
         part("Storage", "df", "df -k /data 2>/dev/null || df /data"),
         part("Battery", "battery", "dumpsys battery"),
@@ -84,7 +92,7 @@ object Probe {
         fun prop(i: Int) = props.getOrNull(i)?.trim().orEmpty()
 
         val device = DeviceInfo(
-            model = prop(0).ifEmpty { "Unknown phone" },
+            model = prop(0).ifEmpty { "Unknown device" },
             manufacturer = prop(1),
             android = prop(2),
             sdk = prop(3).toIntOrNull() ?: 0,
@@ -92,7 +100,8 @@ object Probe {
             serial = prop(5).ifEmpty { prop(0) },
             buildDateUtc = prop(6).toLongOrNull() ?: 0L,
             brandName = prop(7),
-            hasSettings = s["hassettings"].orEmpty().any { it.trim() == "yes" } || prop(3).toIntOrNull()?.let { it >= 17 } == true
+            hasSettings = s["hassettings"].orEmpty().any { it.trim() == "yes" } || prop(3).toIntOrNull()?.let { it >= 17 } == true,
+            form = parseForm(s["form"].orEmpty())
         )
 
         val (total, free) = parseDf(s["df"].orEmpty())
@@ -135,6 +144,22 @@ object Probe {
             device, health, settings,
             apps = AppCounts(userApps, 0),
             optimize = parseOptimize(s)
+        )
+    }
+
+    /**
+     * The panel's own size and density are used, not an override, so choosing bigger text or a
+     * lower resolution doesn't turn a tablet into a phone.
+     */
+    internal fun parseForm(lines: List<String>): FormFactor {
+        fun numbers(pattern: String) = lines.firstNotNullOfOrNull { Regex(pattern).find(it) }?.groupValues?.drop(1)?.map { it.toIntOrNull() ?: 0 }
+        val size = numbers("Physical size:\\s*(\\d+)x(\\d+)")
+        return FormFactor.detect(
+            traits = lines.firstOrNull { it.trim().startsWith("traits=") }?.substringAfter('=').orEmpty(),
+            widthPx = size?.get(0) ?: 0,
+            heightPx = size?.get(1) ?: 0,
+            densityDpi = numbers("Physical density:\\s*(\\d+)")?.get(0) ?: 0,
+            hinge = lines.any { "sensor.hinge_angle" in it }
         )
     }
 

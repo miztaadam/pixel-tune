@@ -1,19 +1,19 @@
 # aTuneup
 
-Speeds up an Android phone: someone else's, from yours, or your own. To tune another phone,
+Speeds up an Android phone or tablet: someone else's, from yours, or your own. To tune another one,
 connect it with a USB cable (or over Wi-Fi on Android 11+). To tune your own, aTuneup connects to
-the phone's own Wireless debugging. Either way it checks the phone's health and applies speed
-fixes, each one checked on the phone. (It used to be called Pixel Tune.)
+the device's own Wireless debugging. Either way it checks the device's health and applies speed
+fixes, each one checked on the device. (It used to be called Pixel Tune.)
 
 Under the hood it is an ADB client: the same thing a computer uses for USB or wireless debugging,
-running on a phone instead.
+running on a phone or tablet instead.
 
 ## Install
 
 aTuneup isn't on the Play Store. Download the latest `aTuneup-x.y.z.apk` from
-[Releases](https://github.com/miztaadam/pixel-tune/releases/latest) on your phone, open it, and
-allow installing from that app when asked. The phone running aTuneup needs Android 11 or newer;
-the phone being tuned can be much older (see the table below).
+[Releases](https://github.com/miztaadam/pixel-tune/releases/latest) on your phone or tablet, open it, and
+allow installing from that app when asked. The one running aTuneup needs Android 11 or newer;
+the one being tuned can be much older (see the table below).
 
 Each release lists the APK's SHA-256 and its signing certificate, so you can check you have the
 real one. Updates install over 1.6.1 and later. If you have 1.6.0 or older, uninstall it first:
@@ -23,7 +23,7 @@ real one. Updates install over 1.6.1 and later. If you have 1.6.0 or older, unin
 
 Three screens: **connect**, **choose**, **run**.
 
-1. **Connect.** Pick *Another phone* (USB cable or Wi-Fi) or *This phone*. Instructions for each
+1. **Connect.** Pick *Another device* (USB cable or Wi-Fi) or *This phone* / *This tablet*. Instructions for each
    brand are on screen.
 2. **Choose.** A health check (space, battery and memory rings, temperature, battery wear where
    the phone shares it, last restart, how recent the system update is), a short "how it works", then one switch per change. The
@@ -53,7 +53,7 @@ saved before the first change, so animations and refresh rate can be put back.
 Each tune-up is remembered (*Past tune-ups* on the start screen), and how long optimizing took
 becomes the next estimate for that phone.
 
-## Tuning this phone
+## Tuning the phone or tablet it's on
 
 Android only lets the shell user change these settings, so aTuneup connects to the phone's own
 Wireless debugging at 127.0.0.1, the way a computer would. The first time:
@@ -71,7 +71,15 @@ Shortcuts: a **Tune up** Quick Settings tile opens aTuneup ready to tune this ph
 optional **monthly reminder** (a daily WorkManager check) sends a notification once a month has
 passed since the last tune-up.
 
-## Phones and Android versions
+## Tablets
+
+Tablets get the same tune-up as phones, and aTuneup can run on one too, to tune itself or something
+else. It spots a tablet by itself (`ro.build.characteristics`, or a screen at least 600dp across;
+folding phones, which have a hinge, count as phones) and then says "tablet", with that maker's
+tablet menus in the steps (such as *About tablet*, or *Device Options → About Fire Tablet*). On a
+wide screen the app shows two columns.
+
+## Android versions and brands
 
 | | Connect | Animations | Refresh rate | Optimize apps | Caches, restart, finish |
 | --- | --- | --- | --- | --- | --- |
@@ -91,17 +99,19 @@ Brands:
 - **Xiaomi** needs *USB debugging (Security settings)* on, and **Oppo/Realme/OnePlus** may need
   *Disable permission monitoring*, before settings can be changed. The app spots a refused change
   and says which switch to turn on.
+- **Amazon Fire** tablets unlock Developer options with 7 taps on *Serial Number*, and are timed with
+  Silk and Amazon's Appstore where Google's apps aren't there.
 - The setup steps follow the brand: picked automatically from the USB device, or by hand.
 
 ## Connecting
 
-**USB (recommended, any Android version):** on the other phone turn on Developer options and **USB
-debugging**, connect the phones with a USB-C (or USB-C to micro-USB) cable, tap OK on your phone,
-then "Always allow" and Allow on the other. Your phone must be the USB host: if nothing appears, set
-"USB controlled by: This device" in your phone's USB notification.
+**USB (recommended, any Android version):** on the other device turn on Developer options and **USB
+debugging**, connect the two with a USB-C (or USB-C to micro-USB) cable, tap OK on yours,
+then "Always allow" and Allow on the other. Yours must be the USB host: if nothing appears, set
+"USB controlled by: This device" in its USB notification.
 
-**Wi-Fi (Android 11+):** turn on **Wireless debugging** on the other phone, tap "Pair device with pairing code", and
-enter the code in aTuneup. Both phones must be on the same network.
+**Wi-Fi (Android 11+):** turn on **Wireless debugging** on the other device, tap "Pair device with pairing code", and
+enter the code in aTuneup. Both must be on the same network.
 
 ## Code
 

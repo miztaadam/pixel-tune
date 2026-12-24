@@ -20,6 +20,7 @@ import com.pixeltune.adb.Discovery
 import com.pixeltune.adb.FoundService
 import com.pixeltune.adb.RemoteAdb
 import com.pixeltune.ui.MainActivity
+import com.pixeltune.ui.ThisDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -191,7 +192,7 @@ class SelfPairService : Service() {
     )
 
     private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL, "Pairing with this phone", NotificationManager.IMPORTANCE_HIGH).apply {
+        val channel = NotificationChannel(CHANNEL, "Pairing with this ${ThisDevice.form(this).noun}", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Where to type the wireless debugging pairing code"
             setSound(null, null)
         }

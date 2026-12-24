@@ -12,10 +12,10 @@ import com.pixeltune.adb.UsbAdb
 import com.pixeltune.self.SelfPairService
 import com.pixeltune.self.SelfPairing
 import com.pixeltune.tune.Afterwards
-import com.pixeltune.tune.Brand
 import com.pixeltune.tune.Change
 import com.pixeltune.tune.Estimates
 import com.pixeltune.tune.Fixes
+import com.pixeltune.tune.FormFactor
 import com.pixeltune.tune.LaunchTimes
 import com.pixeltune.tune.TuneUp
 import com.pixeltune.tune.History
@@ -77,6 +77,8 @@ data class RunState(
     val usb: Boolean,
     /** Tuning this phone itself. */
     val self: Boolean = false,
+    /** What's being tuned: a phone or a tablet. */
+    val form: FormFactor = FormFactor.PHONE,
     /** How long optimizing should take, when it's one of the steps. */
     val estimate: Estimates.Minutes? = null,
     val optimize: OptimizeJob? = null,
@@ -161,6 +163,12 @@ data class UiState(
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
+    /** "phone" or "tablet": what aTuneup is running on. */
+    private val here = ThisDevice.form(app)
+
+    /** "phone" or "tablet": what's being tuned, once it's connected. */
+    private val noun get() = _state.value.snapshot?.device?.form?.noun ?: "device"
+
     private val adb by lazy { RemoteAdb.get(app) }
     private val usbAdb by lazy { UsbAdb.get(app) }
     private var usbWatcher: Job? = null
@@ -248,7 +256,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         adb.pairWith(Discovery.LOCALHOST, port, code)
         SelfPairing.setPaired(getApplication(), true)
         _state.update { it.copy(selfPaired = true) }
-        log("Paired with this phone")
+        log("Paired with this device")
         SelfPairService.stop(getApplication())
         val connect = withTimeoutOrNull(10_000) {
             var match: FoundService? = null
@@ -259,7 +267,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             match
         }
         if (connect != null) connectSelfNow(connect)
-        else message("Paired. Close the pairing pop-up; this phone connects by itself.")
+        else message("Paired. Close the pairing pop-up; this ${here.noun} connects by itself.")
     }
 
     /** Connects to this phone now, e.g. after disconnecting from it. */
@@ -287,7 +295,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val hosts = listOfNotNull(Discovery.LOCALHOST, connect.ownAddress).distinct()
         var failure: Throwable? = null
         for (host in hosts) {
-            log("Connecting to this phone at $host:${connect.port}")
+            log("Connecting to this device at $host:${connect.port}")
             failure = try {
                 if (adb.connectTo(host, connect.port)) null else IOException("it refused the connection")
             } catch (c: CancellationException) {
@@ -309,7 +317,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             throw failure
         }
         link = Link.SELF
-        log("Connected to this phone")
+        log("Connected to this device")
         _state.update { it.copy(phase = Phase.CONNECTED, link = Link.SELF) }
         stage(READING_SELF, "Takes a few seconds")
         try {
@@ -353,14 +361,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (s.usb != UsbStatus.WAITING_FOR_ALLOW) {
             _state.update {
-                it.copy(usb = UsbStatus.READY, usbName = phone.productName ?: "The phone", usbMaker = phone.manufacturerName)
+                it.copy(usb = UsbStatus.READY, usbName = phone.productName ?: "The other device", usbMaker = phone.manufacturerName)
             }
         }
         if (s.busy == null && s.target == Target.OTHER && phone.deviceName !in skipUsb) connectUsb()
     }
 
     fun connectUsb() = run("Connecting over USB", "Takes a few seconds") {
-        val device = usbAdb.findPhone() ?: error("No phone with USB debugging on is plugged in.")
+        val device = usbAdb.findPhone() ?: error("Nothing with USB debugging on is plugged in.")
         // Whatever happens, don't keep retrying this one by ourselves until it's unplugged.
         skipUsb += device.deviceName
         if (!usbAdb.requestPermission(device)) {
@@ -372,8 +380,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         usb = UsbStatus.WAITING_FOR_ALLOW,
-                        busy = "Waiting for Allow on the other phone",
-                        busyHint = "On the other phone: tick \"Always allow from this computer\", then tap Allow. Unlock it first if it's locked"
+                        busy = "Waiting for Allow on the other device",
+                        busyHint = "On the other device: tick \"Always allow from this computer\", then tap Allow. Unlock it first if it's locked"
                     )
                 }
             }
@@ -390,14 +398,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     class UsbPermissionDenied : Exception("USB permission denied")
 
     /** The phone refused a settings change: some brands need an extra Developer options switch. */
-    class BlockedByPhone(val brand: Brand) : Exception(brand.blockedFix)
+    class BlockedByPhone(val fix: String) : Exception(fix)
+
+    private fun blocked(snapshot: Snapshot) =
+        BlockedByPhone(snapshot.device.brand.blockedFix(snapshot.device.form))
 
     /** Throws [BlockedByPhone] if a settings command was refused. */
     private fun checkAllowed(output: String, snapshot: Snapshot) {
         val refused = listOf("SecurityException", "Permission Denial", "permission denied", "not allowed")
         if (refused.any { output.contains(it, ignoreCase = true) }) {
             log("Refused: ${output.lineSequence().firstOrNull { l -> refused.any { l.contains(it, true) } }?.trim()}")
-            throw BlockedByPhone(snapshot.device.brand)
+            throw blocked(snapshot)
         }
     }
 
@@ -425,12 +436,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val out = shell(shortcut.command)
             if (out.contains("Error", ignoreCase = true)) error(out.trim().take(120))
-            message("Opened ${shortcut.label} on ${_state.value.snapshot?.device?.displayName ?: "the phone"}.")
+            message("Opened ${shortcut.label} on ${_state.value.snapshot?.device?.displayName ?: "the $noun"}.")
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (t: Throwable) {
             log("Couldn't open ${shortcut.label}: ${Errors.describe(t)}")
-            message("Couldn't open ${shortcut.label} on the phone. Open Settings there instead.", isError = true)
+            message("Couldn't open ${shortcut.label} on the $noun. Open Settings there instead.", isError = true)
         }
     }
 
@@ -470,7 +481,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun connectNow(host: String, port: Int, serial: String?) {
         _state.update { it.copy(phase = Phase.CONNECTING) }
         try {
-            if (!adb.connectTo(host, port)) error("The phone refused the connection.")
+            if (!adb.connectTo(host, port)) error("The other device refused the connection.")
             link = Link.WIFI
         } catch (t: Throwable) {
             _state.update { it.copy(phase = Phase.SETUP) }
@@ -495,10 +506,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() = viewModelScope.launch {
         val running = _state.value.snapshot?.optimize?.state == OptimizeJob.State.RUNNING
+        // Read before leaving, which forgets it.
+        val tuned = noun
         leave()
         if (running) {
             message(
-                "Disconnected. Optimizing carries on on the phone by itself. ${debuggingName()} stays " +
+                "Disconnected. Optimizing carries on on the $tuned by itself. ${debuggingName()} stays " +
                     "on until it's turned off in Developer options there."
             )
         }
@@ -506,7 +519,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Reading ----
 
-    fun refresh() = run("Checking the phone", "Takes a few seconds") { readSnapshot() }
+    fun refresh() = run("Checking the $noun", "Takes a few seconds") { readSnapshot() }
 
     private suspend fun readSnapshot() {
         var read = Probe.parse(if (link == Link.USB) remoteShell(Probe.SCRIPT) else readInParts())
@@ -545,7 +558,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (skipped.isNotEmpty()) {
-            message("This phone didn't answer part of the health check, so it's left out: ${skipped.joinToString().lowercase()}.")
+            message("This ${here.noun} didn't answer part of the health check, so it's left out: ${skipped.joinToString().lowercase()}.")
         }
         return out.toString()
     }
@@ -584,10 +597,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (t: Throwable) {
                     Log.w(TAG, "Optimize check failed", t)
                     if (!linkConnected) {
+                        val tuned = noun
                         leave()
                         message(
-                            if (link == Link.USB) "The cable came out. That's fine: optimizing carries on on the phone by itself."
-                            else "Lost the connection to the phone. That's fine: optimizing carries on there by itself."
+                            if (link == Link.USB) "The cable came out. That's fine: optimizing carries on on the $tuned by itself."
+                            else "Lost the connection to the $tuned. That's fine: optimizing carries on there by itself."
                         )
                         break
                     }
@@ -612,7 +626,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             OptimizeJob.State.CUT_OFF -> {
                 log("Optimizing stopped without finishing")
                 message(
-                    "Optimizing stopped before it finished, probably because the phone restarted. Run it again: " +
+                    "Optimizing stopped before it finished, probably because the $noun restarted. Run it again: " +
                         "it skips the apps that are already done.",
                     isError = true
                 )
@@ -670,6 +684,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     deviceName = snapshot.device.displayName,
                     usb = link == Link.USB,
                     self = link == Link.SELF,
+                    form = snapshot.device.form,
                     estimate = if (StepKind.OPTIMIZE in kinds) {
                         Plan.estimate(snapshot, lastOptimizeSeconds = History.lastOptimizeSeconds(_state.value.history, History.keyFor(snapshot.device)))
                     } else null,
@@ -696,7 +711,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     log("$kind failed: ${Errors.describe(t)}")
                     if (t is Disconnected || !linkConnected) {
                         connected = false
-                        Outcome(StepStatus.FAILED, "The phones were disconnected before it finished.")
+                        Outcome(StepStatus.FAILED, "They were disconnected before it finished.")
                     } else Outcome(StepStatus.FAILED, explainStep(kind, t))
                 }
                 setStep(kind, outcome.status, outcome.detail, outcome.changed && kind in Plan.SPEED_STEPS)
@@ -708,7 +723,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (kind == StepKind.FINISH) connected = false
                 if (!connected) {
-                    skipRest("Not done: the phones were disconnected")
+                    skipRest("Not done: they were disconnected")
                     break
                 }
             }
@@ -728,7 +743,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             checkAllowed(shell(Fixes.setAnimations(FAST)), snapshot)
             val now = shell(Fixes.readAnimations()).lines().filter { it.isNotBlank() }.map { Probe.settingFloat(it) ?: 1f }
             // Some brands accept the command but quietly ignore it: only a read-back counts.
-            if (now.size != 3 || now.any { it != FAST }) throw BlockedByPhone(snapshot.device.brand)
+            if (now.size != 3 || now.any { it != FAST }) throw blocked(snapshot)
             Outcome(StepStatus.DONE, "Checked: windows, transitions and animations all run at 0.5×.")
         }
         StepKind.REFRESH -> {
@@ -737,7 +752,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             checkAllowed(shell(Fixes.alwaysMaxRefresh(hz)), snapshot)
             val now = shell(Fixes.readRefresh()).lines().filter { it.isNotBlank() }.map { Probe.settingFloat(it) ?: 0f }
             if (now.size != 2 || now.any { it < hz - 0.5f }) {
-                Outcome(StepStatus.FAILED, "The phone didn't keep the setting. Its own Display settings may have a refresh rate option instead.")
+                Outcome(StepStatus.FAILED, "The $noun didn't keep the setting. Its own Display settings may have a refresh rate option instead.")
             } else Outcome(StepStatus.DONE, "Checked: the screen now stays at ${hz.toInt()} Hz.")
         }
         StepKind.CACHES -> {
@@ -745,7 +760,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val out = shell(Fixes.CLEAR_CACHES)
             if (listOf("Unknown command", "usage:", "Error", "Exception").any { out.contains(it, true) }) {
                 checkAllowed(out, snapshot)
-                Outcome(StepStatus.FAILED, "This phone can't clear every app's cache at once. Its cleaner app, or Settings → Storage, can.")
+                Outcome(StepStatus.FAILED, "This $noun can't clear every app's cache at once. Its cleaner app, or Settings → Storage, can.")
             } else {
                 val freed = freeSpaceKb() - before
                 _state.update { it.copy(run = it.run?.copy(freedKb = freed.coerceAtLeast(0))) }
@@ -758,7 +773,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val times = timeApps()
             _state.update { it.copy(run = it.run?.copy(launchBefore = times)) }
             if (times.isEmpty()) {
-                Outcome(StepStatus.FAILED, "Couldn't time any apps. The phone's screen needs to be on and unlocked.")
+                Outcome(StepStatus.FAILED, "Couldn't time any apps. The $noun's screen needs to be on and unlocked.")
             } else {
                 Outcome(
                     StepStatus.DONE,
@@ -776,7 +791,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(run = it.run?.copy(launchAfter = after)) }
                 val speed = LaunchTimes.compare(before, after)
                 if (speed == null) {
-                    Outcome(StepStatus.FAILED, "Couldn't time the apps again. The phone's screen needs to be on and unlocked.")
+                    Outcome(StepStatus.FAILED, "Couldn't time the apps again. The $noun's screen needs to be on and unlocked.")
                 } else {
                     log("Launch times: ${speed.apps.joinToString { "${it.name} ${it.beforeMs}→${it.afterMs} ms" }}")
                     Outcome(StepStatus.DONE, "${LaunchTimes.headline(speed)}. ${LaunchTimes.explanation(speed)}")
@@ -806,7 +821,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     wirelessOnly = link == Link.SELF
                 )
             )
-            if (!out.contains("launched")) error("The phone didn't start it: ${out.trim().take(200)}")
+            if (!out.contains("launched")) error("The $noun didn't start it: ${out.trim().take(200)}")
             withTimeoutOrNull(20_000) {
                 var started: OptimizeJob? = null
                 while (started == null) {
@@ -814,11 +829,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     started = readOptimize()
                 }
                 started
-            } ?: error("It didn't start on the phone.")
+            } ?: error("It didn't start on the $noun.")
         }
-        log("Optimizing running on the phone")
+        log("Optimizing running on the $noun")
         while (true) {
-            val j = job ?: error("Lost track of it on the phone.")
+            val j = job ?: error("Lost track of it on the $noun.")
             _state.update { it.copy(run = it.run?.copy(optimize = j)) }
             when (j.state) {
                 OptimizeJob.State.FINISHED -> {
@@ -833,17 +848,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         // The phone finishes up by itself a few seconds after this: watch for it.
                         val finish = _state.value.run?.steps?.firstOrNull { it.kind == StepKind.FINISH }
                         if (finish != null) {
-                            setStep(StepKind.OPTIMIZE, StepStatus.DONE, "Checked: finished on the phone in $took.")
+                            setStep(StepKind.OPTIMIZE, StepStatus.DONE, "Checked: finished on the $noun in $took.")
                             setStep(StepKind.FINISH, StepStatus.RUNNING, null)
                             val result = finishUp(afterwards == Afterwards.RESTART, phoneIsDoingIt = true)
                             setStep(StepKind.FINISH, result.status, result.detail)
                         }
                     }
-                    return Outcome(StepStatus.DONE, "Checked: finished on the phone in $took.")
+                    return Outcome(StepStatus.DONE, "Checked: finished on the $noun in $took.")
                 }
                 OptimizeJob.State.CUT_OFF -> return Outcome(
                     StepStatus.FAILED,
-                    "It stopped before finishing, probably because the phone restarted. Running it again skips the apps already done."
+                    "It stopped before finishing, probably because the $noun restarted. Running it again skips the apps already done."
                 )
                 OptimizeJob.State.RUNNING -> Unit
             }
@@ -862,11 +877,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun handedOff(job: OptimizeJob, unplugged: Boolean = false): Outcome {
-        log(if (unplugged) "Disconnected while optimizing: it carries on on the phone" else "Left optimizing to the phone")
+        log(if (unplugged) "Disconnected while optimizing: it carries on on the $noun" else "Left optimizing to the $noun")
         val left = _state.value.run?.estimate?.let { Estimates.remaining(it, job.elapsedSeconds(System.currentTimeMillis())) }
         return Outcome(
             StepStatus.HANDED_OFF,
-            "Carrying on by itself on the phone." + (left?.let { " $it." } ?: "")
+            "Carrying on by itself on the $noun." + (left?.let { " $it." } ?: "")
         )
     }
 
@@ -900,14 +915,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 restart -> "Checked: it's restarting now (about a minute), with debugging off."
                 self -> "Checked: wireless debugging is off."
-                else -> "Checked: debugging is off, and the phone has let go of the connection."
+                else -> "Checked: debugging is off, and the $noun has let go of the connection."
             }
         )
     }
 
     private fun notClosed() = Outcome(
         StepStatus.FAILED,
-        "The phone still allows debugging. Turn it off on the phone in Developer options."
+        "The $noun still allows debugging. Turn it off there in Developer options."
     )
 
     private suspend fun stillAnswers(): Boolean =
@@ -917,8 +932,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Probe.parseDf(shell("df -k /data 2>/dev/null || df /data").lines()).second
 
     private fun explainStep(kind: StepKind, t: Throwable): String = when {
-        t is BlockedByPhone -> t.brand.blockedFix
-        kind == StepKind.OPTIMIZE -> "It didn't start on the phone (${t.message ?: t.javaClass.simpleName})."
+        t is BlockedByPhone -> t.fix
+        kind == StepKind.OPTIMIZE -> "It didn't start on the $noun (${t.message ?: t.javaClass.simpleName})."
         else -> t.message ?: "It didn't work (${t.javaClass.simpleName})."
     }
 
@@ -938,7 +953,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 it.status != StepStatus.WAITING -> it
                 it.kind == StepKind.FINISH -> it.copy(
                     status = StepStatus.HANDED_OFF,
-                    detail = if (restart) "The phone restarts by itself once optimizing is done." else "The phone turns it off by itself once optimizing is done."
+                    detail = if (restart) "The $noun restarts by itself once optimizing is done." else "The $noun turns it off by itself once optimizing is done."
                 )
                 it.kind == StepKind.MEASURE_AFTER -> it.copy(status = StepStatus.SKIPPED, detail = "Not timed: optimizing was left to finish by itself.")
                 else -> it.copy(status = StepStatus.SKIPPED, detail = "Not done")
@@ -1038,7 +1053,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val stage = _state.value.busy ?: label
                 Log.w(TAG, "$stage failed", t)
                 log("$stage failed: ${Errors.describe(t)}")
-                message(Errors.explain(stage, t), isError = true)
+                message(Errors.explain(stage, t, here), isError = true)
                 if (!linkConnected && _state.value.phase == Phase.CONNECTED) {
                     _state.update { it.copy(phase = Phase.SETUP, snapshot = null) }
                 }
@@ -1071,9 +1086,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()
         return buildString {
             appendLine("aTuneup ${version.orEmpty()}")
-            appendLine("This phone: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
-            appendLine("Tuning: ${if (s.target == Target.SELF) "this phone" else "another phone"}, over ${link.name.lowercase()}")
-            s.snapshot?.device?.let { d -> appendLine("Phone tuned: ${d.displayName}, Android ${d.android} (SDK ${d.sdk})") }
+            appendLine("This ${here.noun}: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
+            appendLine("Tuning: ${if (s.target == Target.SELF) "itself" else "another device"}, over ${link.name.lowercase()}")
+            s.snapshot?.device?.let { d -> appendLine("Tuned: ${d.displayName} (${d.form.noun}), Android ${d.android} (SDK ${d.sdk})") }
             s.message?.let { appendLine().appendLine("Message: ${it.text}") }
             s.run?.let { r ->
                 appendLine().appendLine("Steps:")
@@ -1096,9 +1111,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private const val TAG = "aTuneup"
         private const val LOG_LINES = 200
 
-        const val CONNECTING_SELF = "Connecting to this phone"
+        const val CONNECTING_SELF = "Connecting to this device"
         private const val CONNECTING_SELF_HINT = "Takes a few seconds"
-        const val READING_SELF = "Checking this phone's health"
+        const val READING_SELF = "Checking this device's health"
 
         /** The health check answers in a few seconds; this allows for a slow phone or network. */
         private const val PROBE_TIMEOUT_MS = 45_000L

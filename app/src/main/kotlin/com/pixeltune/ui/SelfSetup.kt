@@ -48,12 +48,12 @@ import androidx.compose.ui.unit.sp
 import com.pixeltune.tune.Brand
 import kotlinx.coroutines.delay
 
-/** "Another phone | This phone", with the highlight sliding between them. */
+/** "Another device | This phone", with the highlight sliding between them. */
 @Composable
 fun TargetSwitch(target: Target, onChange: (Target) -> Unit) {
     val reduced = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
-    val options = listOf(Target.OTHER to "Another phone", Target.SELF to "This phone")
+    val options = listOf(Target.OTHER to "Another device", Target.SELF to "This ${LocalThisForm.current.noun}")
     BoxWithConstraints(
         Modifier
             .entrance()
@@ -111,19 +111,52 @@ private fun readChecks(context: Context): LocalChecks {
 }
 
 /**
- * Tuning this phone itself: it connects to its own Wireless debugging, so it can change the same
- * settings a computer could. A checklist ticks itself off as each part is done.
+ * Tuning this phone or tablet itself: it connects to its own Wireless debugging, so it can change
+ * the same settings a computer could. This part says where that's up to.
  */
 @Composable
-fun SelfCard(
-    state: UiState,
-    onStartPairing: () -> Unit,
-    onPairHere: (String) -> Unit,
-    onConnect: () -> Unit,
-    preview: Boolean = false
-) {
+fun SelfStatusPart(state: UiState, onConnect: () -> Unit) {
+    val idle = state.busy == null
+    val noun = LocalThisForm.current.noun
+    val wireless = state.self != SelfStatus.OFF
+    val paired = state.selfPaired
+
+    Text("Tune this $noun", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "It uses Android's own Wireless debugging, on this $noun. About 2 minutes the first time; after that, " +
+            "just turn on Wireless debugging.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(Modifier.height(16.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val (level, title, sub) = when {
+            state.self == SelfStatus.PAIRING -> Triple(Level.WARN, "Pairing code on screen", "Type it into aTuneup's notification, or below.")
+            wireless && paired -> Triple(Level.GOOD, "Ready", if (idle) "Connecting by itself. If not, tap Connect." else "Connecting…")
+            wireless -> Triple(Level.WARN, "Wireless debugging is on", "Now pair it with aTuneup: step 4.")
+            else -> Triple(Level.NEUTRAL, "Wireless debugging is off", if (LocalWide.current) "Work down the list." else "Work down the list below.")
+        }
+        Dot(level, 10, pulse = level != Level.GOOD || !idle)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Reveal(wireless && paired && state.phase == Phase.SETUP) {
+        Column {
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton("Connect", onConnect, enabled = idle, big = true)
+        }
+    }
+}
+
+/** The checklist: each item ticks itself off as it's done. */
+@Composable
+fun SelfChecklist(state: UiState, onStartPairing: () -> Unit, onPairHere: (String) -> Unit, preview: Boolean = false) {
     val context = LocalContext.current
     val idle = state.busy == null
+    val form = LocalThisForm.current
     val brand = Brand.detect(Build.MANUFACTURER, Build.BRAND)
     val checks by produceState(if (preview) LocalChecks(true, true) else readChecks(context)) {
         if (preview) return@produceState
@@ -135,85 +168,53 @@ fun SelfCard(
     val wireless = state.self != SelfStatus.OFF
     val paired = state.selfPaired
 
-    MidnightCard {
-        Text("Tune this phone", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "It uses Android's own Wireless debugging, on this phone. About 2 minutes the first time; after that, " +
-                "just turn on Wireless debugging.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(16.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val (level, title, sub) = when {
-                state.self == SelfStatus.PAIRING -> Triple(Level.WARN, "Pairing code on screen", "Type it into aTuneup's notification, or below.")
-                wireless && paired -> Triple(Level.GOOD, "Ready", if (idle) "Connecting by itself. If not, tap Connect." else "Connecting…")
-                wireless -> Triple(Level.WARN, "Wireless debugging is on", "Now pair it with aTuneup: step 4.")
-                else -> Triple(Level.NEUTRAL, "Wireless debugging is off", "Work down the list below.")
-            }
-            Dot(level, 10, pulse = level != Level.GOOD || !idle)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Reveal(wireless && paired && state.phase == Phase.SETUP) {
-            Column {
-                Spacer(Modifier.height(16.dp))
-                PrimaryButton("Connect", onConnect, enabled = idle, big = true)
-            }
-        }
+    Check(1, checks.developerOptions, "Developer options on", brand.buildNumberSteps(form) + ", until it says you're a developer.") {
+        SecondaryButton("Open About ${form.noun}", { open(context, Settings.ACTION_DEVICE_INFO_SETTINGS) })
+    }
+    Check(2, checks.wifi, "On Wi-Fi", "Wireless debugging only works on Wi-Fi. Any network will do: nothing is sent over it.") {
+        SecondaryButton("Open Wi-Fi settings", { open(context, Settings.ACTION_WIFI_SETTINGS) })
+    }
+    Check(
+        3, wireless, "Wireless debugging on",
+        "In ${brand.developerOptionsSteps}, turn on Wireless debugging and tap Allow." +
+            (brand.extraSwitch(form)?.let { " $it" } ?: "")
+    ) {
+        SecondaryButton("Open Developer options", { openDeveloperOptions(context) }, enabled = checks.developerOptions)
+    }
+    Check(
+        4, paired, "Paired with aTuneup",
+        "Tap Pair below. Then in Wireless debugging, tap Pair device with pairing code, and type the code into " +
+            "aTuneup's notification (pull down from the top). The pairing screen stays open while you do."
+    ) {
+        PrimaryButton("Pair", onStartPairing, enabled = idle && checks.developerOptions)
+    }
+    Check(5, false, "Come back here", "It connects by itself, and the health check appears.", last = true, action = null)
 
-        HairDivider(Modifier.padding(vertical = 18.dp))
-        Check(1, checks.developerOptions, "Developer options on", brand.buildNumberSteps + ", until it says you're a developer.") {
-            SecondaryButton("Open About phone", { open(context, Settings.ACTION_DEVICE_INFO_SETTINGS) })
-        }
-        Check(2, checks.wifi, "On Wi-Fi", "Wireless debugging only works on Wi-Fi. Any network will do: nothing is sent over it.") {
-            SecondaryButton("Open Wi-Fi settings", { open(context, Settings.ACTION_WIFI_SETTINGS) })
-        }
-        Check(
-            3, wireless, "Wireless debugging on",
-            "In ${brand.developerOptionsSteps}, turn on Wireless debugging and tap Allow." +
-                (brand.extraSwitch?.let { " $it" } ?: "")
-        ) {
-            SecondaryButton("Open Developer options", { openDeveloperOptions(context) }, enabled = checks.developerOptions)
-        }
-        Check(
-            4, paired, "Paired with aTuneup",
-            "Tap Pair below. Then in Wireless debugging, tap Pair device with pairing code, and type the code into " +
-                "aTuneup's notification (pull down from the top). The pairing screen stays open while you do."
-        ) {
-            PrimaryButton("Pair", onStartPairing, enabled = idle && checks.developerOptions)
-        }
-        Check(5, false, "Come back here", "It connects by itself, and the health check appears.", last = true, action = null)
-
-        Reveal(state.self == SelfStatus.PAIRING && !paired) {
-            Column {
-                HairDivider(Modifier.padding(vertical = 18.dp))
-                Text("Or type the code here", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "With Settings beside aTuneup in split screen, so the code stays visible.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+    Reveal(state.self == SelfStatus.PAIRING && !paired) {
+        Column {
+            HairDivider(Modifier.padding(vertical = 18.dp))
+            Text("Or type the code here", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "With Settings beside aTuneup in split screen, so the code stays visible.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+            var code by rememberSaveable { mutableStateOf("") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { v -> code = v.filter(Char::isDigit).take(6) },
+                    singleLine = true,
+                    placeholder = { Text("123456") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    textStyle = MaterialTheme.typography.titleLarge.copy(
+                        letterSpacing = 6.sp, textAlign = TextAlign.Center, fontFeatureSettings = "tnum"
+                    ),
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.height(10.dp))
-                var code by rememberSaveable { mutableStateOf("") }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = code,
-                        onValueChange = { v -> code = v.filter(Char::isDigit).take(6) },
-                        singleLine = true,
-                        placeholder = { Text("123456") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        textStyle = MaterialTheme.typography.titleLarge.copy(
-                            letterSpacing = 6.sp, textAlign = TextAlign.Center, fontFeatureSettings = "tnum"
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    PrimaryButton("Pair", { onPairHere(code) }, enabled = idle && code.length == 6)
-                }
+                Spacer(Modifier.width(10.dp))
+                PrimaryButton("Pair", { onPairHere(code) }, enabled = idle && code.length == 6)
             }
         }
     }

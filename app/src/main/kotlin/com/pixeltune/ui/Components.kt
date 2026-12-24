@@ -163,7 +163,7 @@ fun ReminderCard(on: Boolean, onChange: (Boolean) -> Unit) {
                 Text("Remind me monthly", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "A notification when this phone hasn't had a tune-up for a month.",
+                    "A notification when this ${LocalThisForm.current.noun} hasn't had a tune-up for a month.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
